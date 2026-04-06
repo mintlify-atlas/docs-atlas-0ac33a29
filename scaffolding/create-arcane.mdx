@@ -1,0 +1,125 @@
+---
+title: 'create-arcane CLI'
+description: 'Scaffold a new Arcane Engine game project with a single command.'
+keywords: ['create-arcane', 'CLI', 'scaffold', 'project', 'starter', 'template']
+---
+
+`@arcane-engine/create-arcane` copies a project template, replaces name placeholders, and optionally installs dependencies and starts the dev server — all in one command.
+
+## Basic usage
+
+```sh
+npx @arcane-engine/create-arcane my-game
+```
+
+This scaffolds a new project into a `my-game/` directory using the `starter` template (the default).
+
+To use a different template, pass `--template`:
+
+```sh
+npx @arcane-engine/create-arcane my-game --template asset-ready
+```
+
+## What the CLI does
+
+<Steps>
+  <Step title="Copy the template">
+    The selected template directory is copied into `<project-directory>/`. All files are included as-is.
+  </Step>
+  <Step title="Replace placeholders">
+    The project name and Arcane Engine package version specifiers are substituted throughout the copied files. The project name is derived from the directory name you provided.
+  </Step>
+  <Step title="Run pnpm install">
+    Dependencies are installed automatically unless you pass `--no-install`.
+  </Step>
+  <Step title="Start the dev server">
+    In interactive terminals, `pnpm dev` starts in the background. Open `http://localhost:5173` to see your game. Pass `--no-start` to skip this step.
+  </Step>
+</Steps>
+
+## Options
+
+```sh
+create-arcane <project-directory> [options]
+```
+
+| Flag | Description |
+|---|---|
+| `-t, --template <name>` | Choose a template: `starter` (default) or `asset-ready`. |
+| `--no-install` | Skip `pnpm install`. Dependencies are not installed. |
+| `--no-start` | Scaffold and install, but do not start `pnpm dev`. |
+| `-h, --help` | Print the usage message and exit. |
+
+### Template flag formats
+
+Both of these are equivalent:
+
+```sh
+npx @arcane-engine/create-arcane my-game --template asset-ready
+npx @arcane-engine/create-arcane my-game -t asset-ready
+```
+
+You can also use the `=` form:
+
+```sh
+npx @arcane-engine/create-arcane my-game --template=asset-ready
+```
+
+## After scaffolding with --no-start
+
+If you used `--no-start` (or `--no-install`), the CLI prints the next steps for you:
+
+```sh
+cd my-game
+pnpm install
+pnpm dev
+```
+
+Then open `http://localhost:5173` in your browser.
+
+## Local monorepo note
+
+<Note>
+  This only applies when you run `create-arcane` from inside the Arcane Engine monorepo itself.
+</Note>
+
+When the CLI detects that it is running inside the Arcane Engine monorepo (by walking up the directory tree and checking for the `packages/` layout), it writes `file:` dependencies pointing to the local workspace packages instead of published npm versions.
+
+For example, `package.json` in the generated project will contain entries like:
+
+```json
+{
+  "dependencies": {
+    "@arcane-engine/core": "file:../../packages/core",
+    "@arcane-engine/renderer": "file:../../packages/renderer"
+  }
+}
+```
+
+Outside the monorepo, the same command produces published version specifiers:
+
+```json
+{
+  "dependencies": {
+    "@arcane-engine/core": "^0.1.1",
+    "@arcane-engine/renderer": "^0.1.1"
+  }
+}
+```
+
+No extra flags are needed — the CLI detects the environment automatically.
+
+## When to use create-arcane vs cloning hello-cube
+
+<CardGroup cols={2}>
+  <Card title="Use create-arcane" icon="terminal">
+    You want a clean, minimal starting point you can build on. The CLI gives you a project that owns only what it needs and nothing more.
+  </Card>
+  <Card title="Clone or copy hello-cube" icon="copy">
+    You need FPS movement, physics, multiplayer, or touch controls. `examples/hello-cube` is a teaching example meant to be read and copied from, not scaffolded.
+  </Card>
+</CardGroup>
+
+<Tip>
+  If you are starting a new game and want the FPS helpers later, scaffold with `create-arcane` first, then copy specific files from `examples/hello-cube/src/` as you need them.
+</Tip>

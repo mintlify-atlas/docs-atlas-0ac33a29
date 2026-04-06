@@ -1,0 +1,160 @@
+---
+title: 'Scenes'
+description: 'API reference for scene management in @arcane-engine/core.'
+keywords: ['scene', 'SceneManager', 'createSceneManager', 'loadScene', 'arcane-engine']
+---
+
+A scene represents one screen of your game — a title screen, a gameplay level, a pause menu. The scene manager handles the transition between scenes by running teardown on the current scene, resetting the world, and running setup on the next one.
+
+## Types
+
+### Scene
+
+A scene is a plain object with a required `setup` method and an optional `teardown` method.
+
+```typescript
+interface Scene {
+  /** Populate the world with entities, systems, and scene-specific state. */
+  setup(world: World): void;
+  /** Clean up DOM or renderer state before the world is reset. */
+  teardown?(world: World): void;
+}
+```
+
+- **`setup(world)`** — Called after the world has been reset. Add entities, attach components, and register systems here.
+- **`teardown?(world)`** — Called before the world is reset. Use it to clean up anything that lives outside the ECS world (DOM elements, renderer objects, audio nodes, event listeners, etc.).
+
+### SceneManager
+
+The object returned by `createSceneManager`.
+
+```typescript
+interface SceneManager {
+  /** Tear down the current scene, reset the world, and load the next scene. */
+  loadScene(name: string): void;
+  /** Return the active scene name, if one has been loaded. */
+  getCurrentSceneName(): string | undefined;
+}
+```
+
+## Functions
+
+### createSceneManager(world, scenes)
+
+Create a scene manager that resets the world between scene transitions.
+
+<ParamField path="world" type="World" required>
+  The shared ECS world that all scenes operate on.
+</ParamField>
+
+<ParamField path="scenes" type="Record<string, Scene>" required>
+  A plain object mapping scene names to their `Scene` implementations.
+</ParamField>
+
+**Returns:** `SceneManager`
+
+<Note>
+  `loadScene` throws if the requested scene name is not present in the `scenes` record.
+</Note>
+
+## Scene lifecycle
+
+When `loadScene(name)` is called, the manager runs the following steps in order:
+
+1. Call `currentScene.teardown(world)` if the current scene defines it.
+2. Call `resetWorld(world)` — clears all entities, components, and systems.
+3. Call `nextScene.setup(world)` to populate the world for the new scene.
+
+The first call to `loadScene` skips step 1 because there is no current scene.
+
+## Usage example
+
+```typescript
+import {
+  createWorld,
+  createEntity,
+  defineComponent,
+  addComponent,
+  registerSystem,
+  createSceneManager,
+  createGameLoop,
+  runSystems,
+} from '@arcane-engine/core';
+import type { Scene, World, SystemFn } from '@arcane-engine/core';
+
+// --- Components ---
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Velocity = defineComponent('Velocity', () => ({ x: 0, y: 0, z: 0 }));
+
+// --- Systems ---
+const movementSystem: SystemFn = (world: World, dt: number) => {
+  // update positions...
+};
+
+// --- Scenes ---
+const titleScene: Scene = {
+  setup(world) {
+    // no entities needed on the title screen, just register a UI system
+    registerSystem(world, titleUiSystem);
+  },
+  teardown(world) {
+    // remove a title screen DOM element, for example
+    document.getElementById('title-overlay')?.remove();
+  },
+};
+
+const gameplayScene: Scene = {
+  setup(world) {
+    const player = createEntity(world);
+    addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+    addComponent(world, player, Velocity, { x: 0, y: 0, z: 0 });
+    registerSystem(world, movementSystem);
+  },
+  // no teardown needed — resetWorld handles all ECS cleanup
+};
+
+const gameOverScene: Scene = {
+  setup(world) {
+    registerSystem(world, gameOverUiSystem);
+  },
+};
+
+// --- Wire everything up ---
+const world = createWorld();
+
+const scenes = { title: titleScene, gameplay: gameplayScene, gameOver: gameOverScene };
+const sceneManager = createSceneManager(world, scenes);
+
+// Load the first scene
+sceneManager.loadScene('title');
+sceneManager.getCurrentSceneName(); // 'title'
+
+// Transition to gameplay (runs titleScene.teardown, resetWorld, gameplayScene.setup)
+sceneManager.loadScene('gameplay');
+sceneManager.getCurrentSceneName(); // 'gameplay'
+
+// Game loop
+const loop = createGameLoop({
+  onTick(dt) {
+    runSystems(world, dt);
+  },
+  onRender(alpha) {
+    renderer.render(alpha);
+  },
+});
+
+loop.start();
+
+// Switch to game over screen from anywhere in your code
+function endGame() {
+  sceneManager.loadScene('gameOver');
+}
+```
+
+### Placeholder functions used in the example
+
+```typescript
+const titleUiSystem: SystemFn = (_world, _dt) => { /* show title UI */ };
+const gameOverUiSystem: SystemFn = (_world, _dt) => { /* show game over UI */ };
+const renderer = { render: (_alpha: number) => {} };
+```

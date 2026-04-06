@@ -1,97 +1,88 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Arcane Engine"
+description: "A lightweight TypeScript framework for building 3D browser games with ECS architecture, Three.js rendering, physics, and multiplayer support."
 ---
 
-## Setting up
+Arcane Engine gives you the boring setup work so you can get to the fun part faster. Built on [Three.js](https://threejs.org) and an Entity-Component-System (ECS) architecture, it handles rendering, input, physics, and assets — so you can focus on building your game.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Scaffold your first game and have it running in under five minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="ECS Concepts" icon="cubes" href="/ecs-concepts">
+    Learn the core mental model: entities, components, systems, and scenes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Core Package" icon="microchip" href="/packages/core">
+    Worlds, entities, components, queries, and the game loop.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/core/world">
+    Full API documentation for every exported function and type.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What's included
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="ECS Core" icon="layer-group" href="/packages/core">
+    Entity-Component-System world, queries, systems, and scene management.
+  </Card>
+  <Card title="3D Renderer" icon="display" href="/packages/renderer">
+    Three.js setup, transform components, mesh spawning, and lighting helpers.
+  </Card>
+  <Card title="Input" icon="gamepad" href="/packages/input">
+    Keyboard, mouse, follow camera, FPS look, and pointer lock.
+  </Card>
+  <Card title="Assets" icon="images" href="/packages/assets">
+    Texture loading, glTF/GLB models, animation playback, and scene preload.
+  </Card>
+  <Card title="Physics" icon="atom" href="/packages/physics">
+    Rapier-powered rigid bodies, colliders, character controller, and raycasts.
+  </Card>
+  <Card title="Gameplay" icon="heart" href="/packages/gameplay">
+    Health, damage, interaction system, spawn points, and game state.
+  </Card>
+  <Card title="Multiplayer" icon="network-wired" href="/packages/server">
+    Tiny WebSocket relay for multiplayer browser demos.
+  </Card>
+  <Card title="CLI Scaffolder" icon="terminal" href="/scaffolding/create-arcane">
+    Scaffold a new game project with a single command.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started in minutes
 
-## Need inspiration?
+<Steps>
+  <Step title="Scaffold a new project">
+    Run the scaffolder to create a ready-to-run game project:
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    ```bash
+    npx @arcane-engine/create-arcane my-game
+    ```
+  </Step>
+  <Step title="Start the dev server">
+    ```bash
+    cd my-game
+    pnpm dev
+    ```
+
+    Open the Vite URL in your browser to see a spinning cube.
+  </Step>
+  <Step title="Add your first system">
+    Edit `src/scenes/gameplay.ts` and add components and systems to bring your game to life. See the [ECS concepts guide](/ecs-concepts) if you're new to ECS.
+  </Step>
+  <Step title="Explore the example">
+    The `hello-cube` example ships with physics, FPS movement, asset loading, and multiplayer. Clone the repo and run it to see everything in action:
+
+    ```bash
+    pnpm --filter hello-cube dev
+    ```
+  </Step>
+</Steps>
+
+## Pick your starting point
+
+| Template | Best for |
+|---|---|
+| `starter` | Learning ECS basics, smallest possible app |
+| `asset-ready` | Shipping a 3D scene with textures and models |
+| `hello-cube` example | FPS, multiplayer, and advanced patterns |

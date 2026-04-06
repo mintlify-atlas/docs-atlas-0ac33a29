@@ -1,0 +1,292 @@
+---
+title: "Adding multiplayer"
+description: "Set up the Arcane Engine relay server and sync player state across browser clients."
+keywords: ["multiplayer", "WebSocket", "relay", "networkSyncSystem", "ghost entities", "VITE_WS_URL"]
+---
+
+Arcane Engine ships a tiny WebSocket relay that lets browser tabs exchange player state. It does not run any game logic — it only forwards messages between clients. Your browser app stays authoritative for its own player.
+
+<Note>
+  The relay supports up to 4 connected clients. It is designed for prototypes and teaching examples, not production-grade servers.
+</Note>
+
+## Architecture overview
+
+```
+Browser tab A ──┐
+                ├── WebSocket relay (Node.js) ──┤
+Browser tab B ──┘                               └── no server-side game logic
+```
+
+Each client:
+
+1. Connects to the relay and receives a `welcome` message with a unique `playerId`
+2. Sends a `move` message every few ticks with its current position and yaw
+3. Receives `join`, `move`, and `leave` messages about other players
+4. Maintains its own ghost entities for each remote player
+
+The relay never simulates movement or resolves collisions. If two clients disagree about a position, each one is correct for its own player.
+
+## Running the relay server
+
+<Steps>
+  <Step title="Build the server package">
+    ```bash
+    pnpm --filter @arcane-engine/server build
+    ```
+  </Step>
+  <Step title="Start the relay">
+    ```bash
+    pnpm --filter @arcane-engine/server start
+    ```
+
+    The relay listens on `ws://localhost:8765` by default.
+  </Step>
+  <Step title="Run the client">
+    In a second terminal:
+
+    ```bash
+    pnpm --filter hello-cube dev
+    ```
+
+    Open two browser tabs and press `M` in both to join the multiplayer scene.
+  </Step>
+</Steps>
+
+## Connecting from the browser
+
+The relay URL defaults to `ws://localhost:8765`. Set `VITE_WS_URL` in your environment to point the client at a deployed relay:
+
+```bash
+# .env.local
+VITE_WS_URL=wss://your-relay.example.com
+```
+
+Read it in your client code:
+
+```typescript
+// src/multiplayerWsUrl.ts pattern
+export function resolveMultiplayerWsUrl(): string {
+  return import.meta.env.VITE_WS_URL ?? 'ws://localhost:8765';
+}
+```
+
+## The relay protocol
+
+### Server → client
+
+| Message | When | Fields |
+|---|---|---|
+| `welcome` | On connect | `playerId`, `existingPlayers[]` |
+| `join` | Another client connects | `playerId`, `position`, `yaw` |
+| `move` | Another client moves | `playerId`, `position`, `yaw` |
+| `shoot` | Another client fires | `playerId`, `origin`, `direction` |
+| `leave` | Another client disconnects | `playerId` |
+| `pong` | Response to ping | `sentAt` |
+
+### Client → server
+
+| Message | When | Fields |
+|---|---|---|
+| `move` | Every N ticks | `position`, `yaw` |
+| `shoot` | On fire | `origin`, `direction` |
+| `ping` | Periodically | `sentAt` |
+
+All messages are JSON strings.
+
+## Basic multiplayer flow
+
+<Steps>
+  <Step title="On connect: receive your playerId">
+    The relay sends a `welcome` message immediately after the WebSocket opens:
+
+    ```typescript
+    // welcome message shape
+    {
+      type: 'welcome',
+      playerId: 'abc123',
+      existingPlayers: [
+        { playerId: 'xyz789', position: { x: 0, y: 2, z: 0 }, yaw: 0 }
+      ]
+    }
+    ```
+
+    Store the `playerId`. Use `existingPlayers` to spawn ghost entities for anyone already in the session.
+  </Step>
+  <Step title="Each tick: send your position">
+    The `networkSyncSystem` in `hello-cube` sends a `move` message every other tick to keep bandwidth reasonable:
+
+    ```typescript
+    // From src/networkSyncSystem.ts
+    tick += 1;
+    if (tick % 2 === 0) {
+      const players = query(world, [Controllable, Position, FPSCamera]);
+      if (players.length > 0) {
+        const player = players[0];
+        const pos = getComponent(world, player, Position)!;
+        const cam = getComponent(world, player, FPSCamera)!;
+        socket.send(
+          JSON.stringify({
+            type: 'move',
+            position: { x: pos.x, y: pos.y, z: pos.z },
+            yaw: cam.yaw,
+          }),
+        );
+      }
+    }
+    ```
+  </Step>
+  <Step title="On join: spawn a ghost entity">
+    When the relay forwards a `join` message, create an ECS entity to represent the remote player:
+
+    ```typescript
+    case 'join': {
+      if (typeof message.playerId !== 'string') break;
+      if (message.playerId === state.localPlayerId) break;
+      if (!isVec3(message.position)) break;
+      const yaw = typeof message.yaw === 'number' ? message.yaw : 0;
+      spawnOrUpdateGhost(world, message.playerId, message.position, yaw, 'join');
+      break;
+    }
+    ```
+  </Step>
+  <Step title="On move: update the ghost's target position">
+    Smooth interpolation toward the reported position each frame gives remote players fluid motion even with latency:
+
+    ```typescript
+    case 'move': {
+      if (typeof message.playerId !== 'string') break;
+      if (message.playerId === state.localPlayerId) break;
+      if (!isVec3(message.position)) break;
+      spawnOrUpdateGhost(
+        world,
+        message.playerId,
+        message.position,
+        yaw,
+        ghosts.has(message.playerId) ? 'move' : 'join',
+      );
+      break;
+    }
+    ```
+  </Step>
+  <Step title="On leave: destroy the ghost entity">
+    ```typescript
+    case 'leave': {
+      if (typeof message.playerId !== 'string') break;
+      if (message.playerId === state.localPlayerId) break;
+      markGhostLeaving(world, message.playerId);
+      break;
+    }
+    ```
+  </Step>
+</Steps>
+
+## Ghost entities for remote players
+
+A ghost entity is an ordinary ECS entity with a mesh and transform. You create it when a remote player joins and destroy it when they leave.
+
+The `hello-cube` `networkSyncSystem` spawns a box geometry ghost with a color derived from the remote player's ID:
+
+```typescript
+// From src/networkSyncSystem.ts
+const geo = new THREE.BoxGeometry(0.55, 1.5, 0.55);
+const mat = new THREE.MeshStandardMaterial({
+  color: hashPlayerColor(playerId),
+  roughness: 0.45,
+  metalness: 0.12,
+  transparent: true,
+  opacity: 0.92,
+});
+options.buckets.geometries.push(geo);
+options.buckets.materials.push(mat);
+
+entity = spawnMesh(world, rendererCtx, geo, mat, position);
+addComponent(world, entity, Rotation, { x: 0, y: yaw, z: 0 });
+addComponent(world, entity, Scale, { x: 0.82, y: 0.82, z: 0.82 });
+addComponent(world, entity, RemotePlayer, {
+  playerId,
+  targetPosition: { ...position },
+  targetYaw: yaw,
+  displayedYaw: yaw,
+  spawnFlashMs: REMOTE_SPAWN_FLASH_MS,
+  despawnMs: 0,
+});
+ghosts.set(playerId, entity);
+```
+
+Push ghost geometry and materials into your scene's disposal buckets so they get cleaned up on teardown.
+
+## The networkSyncSystem pattern
+
+`networkSyncSystem` in `hello-cube` returns a handle with:
+
+- `system`: the `SystemFn` to register with the world
+- `relayShoot()`: call this when the local player fires to broadcast the shot
+- `dispose()`: call this in scene teardown to close the socket and cancel reconnect timers
+
+```typescript
+// scenes/multiplayer.ts (hello-cube)
+const wsUrl = resolveMultiplayerWsUrl();
+
+const net = networkSyncSystem(shared.physicsCtx, shared.ctx, {
+  createSocket: () => new WebSocket(wsUrl),
+  buckets: shared.buckets,
+});
+netDispose = net.dispose;
+
+registerSystem(world, net.system);
+```
+
+In teardown:
+
+```typescript
+export function teardown(world: World): void {
+  netDispose?.();
+  netDispose = undefined;
+
+  shared?.dispose(world);
+  shared = undefined;
+}
+```
+
+## Local testing with two tabs
+
+You do not need two machines to test multiplayer:
+
+1. Start the relay: `pnpm --filter @arcane-engine/server start`
+2. Start the client: `pnpm --filter hello-cube dev`
+3. Open two browser tabs at the same Vite URL
+4. Press `M` in both tabs
+
+Both clients connect to the same local relay. Each tab sees the other as a ghost entity.
+
+## Deploying the client separately
+
+When you deploy your frontend to a CDN or static host, set `VITE_WS_URL` at build time so the browser connects to your hosted relay:
+
+```bash
+VITE_WS_URL=wss://relay.your-game.com pnpm build
+```
+
+Or set it in your deployment environment variables. The `import.meta.env.VITE_WS_URL` reference is replaced at build time by Vite.
+
+<Warning>
+  The relay allows a maximum of 4 simultaneous clients. Connections beyond that are rejected with close code `1013`.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Building a first-person shooter" icon="crosshairs" href="/guides/first-person-shooter">
+    The FPS setup that the multiplayer scene builds on top of.
+  </Card>
+  <Card title="Managing scenes" icon="layer-group" href="/guides/scene-management">
+    Switch to the multiplayer scene and back cleanly.
+  </Card>
+  <Card title="Server package reference" icon="server" href="/packages/server">
+    Full API for the relay server and its protocol.
+  </Card>
+  <Card title="hello-cube example" icon="cube" href="https://github.com/pkyanam/arcane-engine/tree/main/examples/hello-cube">
+    Browse the full multiplayer scene source on GitHub.
+  </Card>
+</CardGroup>

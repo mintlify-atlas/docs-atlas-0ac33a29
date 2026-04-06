@@ -1,0 +1,345 @@
+---
+title: "@arcane-engine/gameplay"
+description: "Health, damage, game state, spawn points, and interaction for Arcane Engine games."
+---
+
+`@arcane-engine/gameplay` provides the most common gameplay primitives so you don't have to wire them up from scratch every time.
+
+What it gives you:
+
+- **Health and damage** — track hit points, apply damage events, mark entities as dead
+- **Game state** — a singleton component for phase, kills, score, and elapsed time
+- **Interaction system** — a proximity- and facing-aware `E`-key interaction model
+- **Spawn points** — named locations for placing or respawning entities
+- **Utility helpers** — `dealDamage`, `respawn`, `makeInteractable`, and more
+
+## Install
+
+```bash
+pnpm add @arcane-engine/gameplay @arcane-engine/core
+```
+
+`@arcane-engine/core` is a peer dependency. If you use `interactionSystem`, your game also needs `@arcane-engine/input` for `InputState` and `@arcane-engine/renderer` for `Position`.
+
+## Components
+
+### Health
+
+Tracks an entity's hit points.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `current` | `number` | `10` | Current hit points. |
+| `max` | `number` | `10` | Maximum hit points. |
+
+### Damage
+
+A one-shot event component consumed by `healthSystem`. Add it to an entity to deal damage; the system removes it after processing.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `amount` | `number` | `1` | Hit points to subtract. |
+| `source` | `Entity \| null` | `null` | Entity that caused the damage, for kill credit. |
+
+### Interactable
+
+Marks an entity as something the player can activate with the `E` key.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `promptText` | `string` | `'Press E to interact'` | Text shown in the HUD when in range. |
+| `interactionRange` | `number` | `2` | Distance in world units for proximity check. |
+| `enabled` | `boolean` | `true` | When `false`, the entity cannot be focused or activated. |
+| `requiresFacing` | `boolean` | `false` | When `true`, the player must be facing the entity. |
+| `cooldown` | `number` | `0` | Seconds between activations. `0` means one-shot: activates once and never again unless reset. |
+| `lastActivatedAt` | `number` | `-Infinity` | Internal clock timestamp. Do not set manually. |
+
+### Activated
+
+A one-tick event component written by `interactionSystem` when the player presses `E` on an interactable. Removed at the start of the next tick.
+
+| Field | Type | Description |
+|---|---|---|
+| `activatedBy` | `Entity` | The entity (player) that activated this interactable. |
+
+### InInteractionRange
+
+Written onto the **player** entity by `interactionSystem` when there is a valid focused interactable nearby. Read this in your HUD system to show the interaction prompt.
+
+| Field | Type | Description |
+|---|---|---|
+| `interactableEntity` | `Entity` | The currently focused interactable entity. |
+| `distance` | `number` | Distance from the player to that entity. |
+
+### GameState
+
+Singleton component for top-level game flow. Create one entity with this component.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `phase` | `'playing' \| 'paused' \| 'dead' \| 'win' \| 'custom'` | `'playing'` | Current game phase. |
+| `customPhase` | `string` | `''` | Free-form label for game-specific phases when `phase` is `'custom'`. |
+| `kills` | `number` | `0` | Total hostile kills this session. |
+| `score` | `number` | `0` | Total score accumulated from kills. |
+| `elapsedTime` | `number` | `0` | Seconds elapsed while `phase` is `'playing'`. |
+
+### Hostile
+
+Tags an entity as an enemy. When `healthSystem` destroys it, `GameState.kills` and `GameState.score` are incremented by `scoreValue`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `scoreValue` | `number` | `1` | Added to kills and score when this entity is destroyed. |
+
+### Player
+
+Tag component with no fields. Mark the player entity with this so systems can distinguish it from other entities.
+
+### Dead
+
+Marker added by `healthSystem` when an entity reaches 0 hp.
+
+| Field | Type | Description |
+|---|---|---|
+| `killedBy` | `Entity \| null` | Entity that dealt the killing blow, or `null`. |
+
+### SpawnPoint
+
+A named spawn location. Use `respawn()` to position an entity at one.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `id` | `string` | `'default'` | Name used to look up this spawn point. |
+| `x` | `number` | `0` | World X position. |
+| `y` | `number` | `0` | World Y position. |
+| `z` | `number` | `0` | World Z position. |
+| `yaw` | `number` | `0` | Facing direction in radians. |
+
+## Systems
+
+### healthSystem
+
+Processes `Damage` components each tick:
+
+1. Subtracts `Damage.amount` from `Health.current` and removes the `Damage` component.
+2. If the entity reaches 0 hp and has a `Player` component, adds a `Dead` marker and sets `GameState.phase` to `'dead'`. The player entity is **not** destroyed.
+3. If the entity reaches 0 hp and has a `Hostile` component, increments `GameState.kills` and `GameState.score` by `Hostile.scoreValue`, then destroys the entity.
+4. Skips damage on player entities that already have `Dead`.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import { healthSystem } from '@arcane-engine/gameplay';
+
+registerSystem(world, healthSystem);
+```
+
+### gameStateSystem
+
+Updates `GameState` each tick:
+
+- Increments `elapsedTime` by `dt` while `phase` is `'playing'`.
+- Sets `phase` to `'win'` when there are no remaining `Hostile` entities and at least one kill has been recorded.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import { gameStateSystem } from '@arcane-engine/gameplay';
+
+registerSystem(world, gameStateSystem);
+```
+
+### interactionSystem
+
+Each tick:
+
+1. Removes `Activated` components left from the previous tick.
+2. Finds the closest enabled `Interactable` within range of the player, optionally filtering by facing direction.
+3. Writes `InInteractionRange` to the player entity with the focused target.
+4. When the player presses `E` and the cooldown has elapsed, adds `Activated` to the focused interactable.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import { interactionSystem } from '@arcane-engine/gameplay';
+
+registerSystem(world, interactionSystem);
+```
+
+<Note>
+  `interactionSystem` reads `InputState` from `@arcane-engine/input` and `Position` from `@arcane-engine/renderer`. Add those components to entities in your world before the system runs.
+</Note>
+
+## Utilities
+
+### dealDamage
+
+Adds a `Damage` component to a target entity. `healthSystem` will consume it on the next tick.
+
+```typescript
+import { dealDamage } from '@arcane-engine/gameplay';
+
+dealDamage(world, enemyEntity, 25, playerEntity);
+```
+
+### makeInteractable
+
+Adds an `Interactable` component to an entity with sensible defaults.
+
+```typescript
+import { makeInteractable } from '@arcane-engine/gameplay';
+
+makeInteractable(world, switchEntity, {
+  promptText: 'Press E to open the door',
+  range: 2,
+  requiresFacing: true,
+  cooldown: 1,
+});
+```
+
+### setInteractableEnabled
+
+Toggles whether an interactable can be focused or activated. No-op if the entity has no `Interactable` component.
+
+```typescript
+import { setInteractableEnabled } from '@arcane-engine/gameplay';
+
+setInteractableEnabled(world, switchEntity, false); // disable
+setInteractableEnabled(world, switchEntity, true);  // re-enable
+```
+
+### wasActivated
+
+Returns the `Activated` event data for this tick, or `null` if the entity was not activated.
+
+```typescript
+import { wasActivated } from '@arcane-engine/gameplay';
+
+const event = wasActivated(world, switchEntity);
+if (event) {
+  console.log('activated by entity', event.activatedBy);
+}
+```
+
+### respawn
+
+Resets `Health` to max, removes `Dead`, and repositions the entity to a `SpawnPoint`. If the entity has a `Player` component, resets `GameState.phase` to `'playing'`.
+
+```typescript
+import { respawn } from '@arcane-engine/gameplay';
+
+respawn(world, playerEntity, 'spawn-a');
+```
+
+### getGameState
+
+Returns the `GameState` data from the singleton entity, or `undefined` if no such entity exists.
+
+```typescript
+import { getGameState } from '@arcane-engine/gameplay';
+
+const gs = getGameState(world);
+console.log(gs?.kills, gs?.score);
+```
+
+### getPlayer
+
+Returns the first entity with a `Player` component, or `undefined`.
+
+```typescript
+import { getPlayer } from '@arcane-engine/gameplay';
+
+const player = getPlayer(world);
+```
+
+## Quick Start: Health, Damage, and Kills
+
+```typescript
+import { createWorld, createEntity, addComponent, registerSystem } from '@arcane-engine/core';
+import {
+  Health,
+  Player,
+  Hostile,
+  GameState,
+  healthSystem,
+  gameStateSystem,
+  dealDamage,
+  getGameState,
+} from '@arcane-engine/gameplay';
+
+const world = createWorld();
+
+// Singleton game state entity
+const gsEntity = createEntity(world);
+addComponent(world, gsEntity, GameState);
+
+// Player
+const player = createEntity(world);
+addComponent(world, player, Player);
+addComponent(world, player, Health, { current: 100, max: 100 });
+
+// Enemy
+const enemy = createEntity(world);
+addComponent(world, enemy, Health, { current: 3, max: 3 });
+addComponent(world, enemy, Hostile, { scoreValue: 10 });
+
+// Register systems
+registerSystem(world, healthSystem);
+registerSystem(world, gameStateSystem);
+
+// Deal enough damage to destroy the enemy
+dealDamage(world, enemy, 3, player);
+
+// After systems run, the enemy is destroyed and kills/score are updated
+const gs = getGameState(world);
+console.log(gs?.kills); // 1
+console.log(gs?.score); // 10
+```
+
+## Door Switch / Interaction Example
+
+```typescript
+import { addComponent, createEntity, getComponent, registerSystem } from '@arcane-engine/core';
+import { InputState } from '@arcane-engine/input';
+import { Position } from '@arcane-engine/renderer';
+import {
+  InInteractionRange,
+  Interactable,
+  Player,
+  interactionSystem,
+  makeInteractable,
+  wasActivated,
+} from '@arcane-engine/gameplay';
+
+const inputEntity = createEntity(world);
+addComponent(world, inputEntity, InputState);
+
+const player = createEntity(world);
+addComponent(world, player, Player);
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+
+const switchEntity = createEntity(world);
+addComponent(world, switchEntity, Position, { x: 0, y: 0, z: -1.5 });
+makeInteractable(world, switchEntity, {
+  promptText: 'Press E to open the door',
+  range: 2,
+  requiresFacing: true,
+  cooldown: 1,
+});
+
+registerSystem(world, interactionSystem);
+registerSystem(world, (world) => {
+  // Read current focus for HUD
+  const focus = getComponent(world, player, InInteractionRange);
+  if (focus) {
+    const interactable = getComponent(world, focus.interactableEntity, Interactable);
+    console.log(interactable?.promptText);
+  }
+
+  // React to the activation event
+  if (wasActivated(world, switchEntity)) {
+    console.log('Open the door now');
+  }
+});
+```
+
+<Note>
+  `Activated` is a one-tick event. `interactionSystem` removes old activation events at the start of the next tick, so other systems in the same frame can still read them.
+</Note>

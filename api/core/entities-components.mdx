@@ -1,0 +1,305 @@
+---
+title: 'Entities & components'
+description: 'API reference for entities and components in @arcane-engine/core.'
+keywords: ['entity', 'component', 'ECS', 'defineComponent', 'addComponent', 'arcane-engine']
+---
+
+Entities are the "things" in your game. Components are the plain data attached to them. Systems query for entities that have specific components and act on that data every frame.
+
+## Types
+
+### Entity
+
+An entity is just a number. There is no class, no methods, and no hidden state.
+
+```typescript
+type Entity = number;
+```
+
+### ComponentType\<T\>
+
+Describes a component type: a unique name and a factory that produces fresh default values.
+
+```typescript
+interface ComponentType<T> {
+  readonly name: string;
+  readonly default: () => T;
+}
+```
+
+You get a `ComponentType<T>` back from `defineComponent`. Pass it to `addComponent`, `getComponent`, `hasComponent`, and `removeComponent`.
+
+## Functions
+
+### defineComponent(name, defaultFn)
+
+Define a new component type. Returns a `ComponentType<T>` that you use everywhere else to reference this component.
+
+<ParamField path="name" type="string" required>
+  Unique string identifier for this component. PascalCase by convention (e.g. `"Position"`).
+</ParamField>
+
+<ParamField path="defaultFn" type="() => T" required>
+  Factory function called to produce a fresh default value each time the component is attached to an entity.
+</ParamField>
+
+**Returns:** `ComponentType<T>`
+
+```typescript
+import { defineComponent } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Health = defineComponent('Health', () => ({ current: 100, max: 100 }));
+const Tag = defineComponent('Frozen', () => ({}));
+```
+
+---
+
+### createEntity(world)
+
+Allocate a new entity in the world and return its numeric ID.
+
+<ParamField path="world" type="World" required>
+  The world to create the entity in.
+</ParamField>
+
+**Returns:** `Entity` (a `number`)
+
+```typescript
+import { createWorld, createEntity } from '@arcane-engine/core';
+
+const world = createWorld();
+const player = createEntity(world); // 0
+const enemy = createEntity(world);  // 1
+```
+
+---
+
+### destroyEntity(world, entity)
+
+Remove an entity and all of its component data from the world. Safe to call on a non-existent entity — it is a no-op in that case.
+
+<ParamField path="world" type="World" required>
+  The world the entity belongs to.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity ID to destroy.
+</ParamField>
+
+**Returns:** `void`
+
+```typescript
+import { createWorld, createEntity, destroyEntity } from '@arcane-engine/core';
+
+const world = createWorld();
+const bullet = createEntity(world);
+
+// later, when the bullet leaves the scene:
+destroyEntity(world, bullet);
+```
+
+---
+
+### addComponent(world, entity, component, data?)
+
+Attach a component to an entity. The final component value is the result of calling `component.default()` and then merging any fields provided in `data` on top. If the entity already has this component, its data is replaced entirely.
+
+<ParamField path="world" type="World" required>
+  The world the entity belongs to.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to attach the component to.
+</ParamField>
+
+<ParamField path="component" type="ComponentType<T>" required>
+  The component type to attach.
+</ParamField>
+
+<ParamField path="data" type="Partial<T>">
+  Optional partial override of the component's default values. Any fields not provided fall back to the defaults from `defaultFn`.
+</ParamField>
+
+**Returns:** `void`
+
+<Note>
+  Throws if `entity` does not exist in the world.
+</Note>
+
+```typescript
+import { createWorld, createEntity, defineComponent, addComponent } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+
+const world = createWorld();
+const player = createEntity(world);
+
+// Use all defaults: { x: 0, y: 0, z: 0 }
+addComponent(world, player, Position);
+
+// Override specific fields: { x: 10, y: 0, z: 5 }
+addComponent(world, player, Position, { x: 10, z: 5 });
+```
+
+---
+
+### removeComponent(world, entity, component)
+
+Remove a component from an entity. No-op if the entity does not have that component.
+
+<ParamField path="world" type="World" required>
+  The world the entity belongs to.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to remove the component from.
+</ParamField>
+
+<ParamField path="component" type="ComponentType<T>" required>
+  The component type to remove.
+</ParamField>
+
+**Returns:** `void`
+
+```typescript
+import { createWorld, createEntity, defineComponent, addComponent, removeComponent } from '@arcane-engine/core';
+
+const Frozen = defineComponent('Frozen', () => ({}));
+
+const world = createWorld();
+const enemy = createEntity(world);
+
+addComponent(world, enemy, Frozen);
+// enemy is now frozen
+
+removeComponent(world, enemy, Frozen);
+// Frozen component is gone; enemy behaves normally again
+```
+
+---
+
+### getComponent(world, entity, component)
+
+Retrieve the component data attached to an entity. Returns `undefined` if the entity does not have that component.
+
+<ParamField path="world" type="World" required>
+  The world the entity belongs to.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to read from.
+</ParamField>
+
+<ParamField path="component" type="ComponentType<T>" required>
+  The component type to read.
+</ParamField>
+
+**Returns:** `T | undefined`
+
+```typescript
+import { createWorld, createEntity, defineComponent, addComponent, getComponent } from '@arcane-engine/core';
+
+const Health = defineComponent('Health', () => ({ current: 100, max: 100 }));
+
+const world = createWorld();
+const player = createEntity(world);
+addComponent(world, player, Health, { current: 80 });
+
+const health = getComponent(world, player, Health);
+// health = { current: 80, max: 100 }
+
+const missing = getComponent(world, player, Health);
+// After removeComponent: undefined
+```
+
+---
+
+### hasComponent(world, entity, component)
+
+Return `true` if the entity currently has the given component attached, `false` otherwise.
+
+<ParamField path="world" type="World" required>
+  The world the entity belongs to.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to check.
+</ParamField>
+
+<ParamField path="component" type="ComponentType<T>" required>
+  The component type to check for.
+</ParamField>
+
+**Returns:** `boolean`
+
+```typescript
+import { createWorld, createEntity, defineComponent, addComponent, hasComponent } from '@arcane-engine/core';
+
+const Grounded = defineComponent('Grounded', () => ({}));
+
+const world = createWorld();
+const player = createEntity(world);
+
+hasComponent(world, player, Grounded); // false
+
+addComponent(world, player, Grounded);
+hasComponent(world, player, Grounded); // true
+```
+
+---
+
+### query(world, \[...components\])
+
+Return all entity IDs that have every listed component type attached. Uses bigint bitmask intersection, so it is O(n) over live entities with a single bitwise AND per entity.
+
+Passing an empty array returns all live entities. If any listed component type has never been added to any entity, the result is an empty array without iterating.
+
+<ParamField path="world" type="World" required>
+  The world to query.
+</ParamField>
+
+<ParamField path="types" type="ComponentType<unknown>[]" required>
+  Array of component types. Only entities that have all of them are returned.
+</ParamField>
+
+**Returns:** `Entity[]`
+
+```typescript
+import {
+  createWorld,
+  createEntity,
+  defineComponent,
+  addComponent,
+  getComponent,
+  query,
+} from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Velocity = defineComponent('Velocity', () => ({ x: 0, y: 0, z: 0 }));
+
+const world = createWorld();
+
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, player, Velocity, { x: 2, y: 0, z: 0 });
+
+const obstacle = createEntity(world);
+addComponent(world, obstacle, Position, { x: 10, y: 0, z: 0 });
+// obstacle has no Velocity
+
+// Only player is returned — it is the only entity with both components
+const moving = query(world, [Position, Velocity]);
+
+const movementSystem: SystemFn = (world: World, dt: number) => {
+  for (const entity of query(world, [Position, Velocity])) {
+    const pos = getComponent(world, entity, Position)!;
+    const vel = getComponent(world, entity, Velocity)!;
+
+    pos.x += vel.x * dt;
+    pos.y += vel.y * dt;
+    pos.z += vel.z * dt;
+  }
+};
+```

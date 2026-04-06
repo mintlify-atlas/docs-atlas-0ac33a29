@@ -1,0 +1,295 @@
+---
+title: "Managing scenes"
+description: "Structure, switch, and preload game scenes in Arcane Engine using createSceneManager."
+keywords: ["scenes", "scene manager", "createSceneManager", "loadScene", "preload", "teardown", "resetWorld"]
+---
+
+A scene is a plain object that describes one screen or game state — a title screen, a gameplay level, or an FPS arena. Arcane Engine keeps the interface simple: `setup()` to enter, `teardown()` to leave, and an optional `preload()` for async work before setup.
+
+## What a scene is
+
+```typescript
+import type { Scene } from '@arcane-engine/core';
+
+const myScene: Scene = {
+  setup(world) {
+    // Add entities and register systems.
+  },
+  teardown(world) {
+    // Remove Three.js objects, dispose materials and geometry.
+    // Called automatically before the world resets.
+  },
+};
+```
+
+Both functions receive the ECS `world`. `teardown` is optional — you only need it when your scene creates objects outside the ECS that need manual cleanup (Three.js scene objects, DOM elements, event listeners).
+
+## Scene lifecycle
+
+When you switch to a new scene, `createSceneManager` does three things in order:
+
+1. Runs the current scene's `teardown(world)` if one exists
+2. Calls `resetWorld(world)` to clear all entities and systems
+3. Runs the new scene's `setup(world)`
+
+This means every `setup()` starts with a clean world. You do not need to track which entities belong to which scene — `resetWorld` removes them all.
+
+<Warning>
+  Three.js objects added to `ctx.scene`, DOM nodes, and event listeners are **not** cleared by `resetWorld`. Your `teardown()` is responsible for removing those.
+</Warning>
+
+## createSceneManager() usage
+
+```typescript
+import { createSceneManager, createWorld } from '@arcane-engine/core';
+
+const world = createWorld();
+
+const scenes = {
+  title: {
+    setup(world) { /* ... */ },
+    teardown(world) { /* ... */ },
+  },
+  gameplay: {
+    setup(world) { /* ... */ },
+    teardown(world) { /* ... */ },
+  },
+  fps: {
+    setup(world) { /* ... */ },
+    teardown(world) { /* ... */ },
+  },
+};
+
+const sceneManager = createSceneManager(world, scenes);
+
+// Start on the title screen
+sceneManager.loadScene('title');
+```
+
+## Switching scenes
+
+Call `sceneManager.loadScene(sceneName)` from anywhere — inside a system, an event listener, or a UI button handler.
+
+```typescript
+import { getComponent, query } from '@arcane-engine/core';
+import type { SystemFn, World } from '@arcane-engine/core';
+import { InputState } from '@arcane-engine/input';
+
+const titleInputSystem: SystemFn = (world: World): void => {
+  for (const entity of query(world, [InputState])) {
+    const input = getComponent(world, entity, InputState)!;
+
+    if (input.keys.has('Enter')) {
+      sceneManager.loadScene('gameplay');
+      return;
+    }
+    if (input.keys.has('KeyF')) {
+      sceneManager.loadScene('fps');
+      return;
+    }
+  }
+};
+```
+
+The `hello-cube` example wraps this in a small helper called `requestSceneChange()` so systems do not need a direct reference to the scene manager.
+
+## Defining multiple scenes
+
+Separate each scene into its own file and import them into a central registry:
+
+```typescript
+// src/runtime/sceneRegistry.ts
+import type { Scene } from '@arcane-engine/core';
+import { setup as titleSetup, teardown as titleTeardown } from '../scenes/title.js';
+import { setup as gameplaySetup, teardown as gameplayTeardown } from '../scenes/gameplay.js';
+import { setup as fpsSetup, teardown as fpsTeardown, preload as fpsPreload } from '../scenes/fps.js';
+
+export const scenes: Record<string, Scene> = {
+  title: {
+    setup: titleSetup,
+    teardown: titleTeardown,
+  },
+  gameplay: {
+    setup: gameplaySetup,
+    teardown: gameplayTeardown,
+  },
+  fps: {
+    setup: fpsSetup,
+    teardown: fpsTeardown,
+  },
+};
+```
+
+## The optional preload() seam
+
+Some scenes need to finish async work — usually asset loading — before `setup()` runs. The `preload()` function provides a clean place for this without making `setup()` async.
+
+```typescript
+// scenes/fps.ts
+export async function preload(): Promise<void> {
+  // Wait for physics WASM before setup runs
+  await ensurePhysicsReady();
+}
+
+export function setup(world: World): void {
+  // Physics is guaranteed ready here
+}
+```
+
+For asset-heavy scenes, `preload()` can drive a loading screen:
+
+```typescript
+// scenes/gameplay.ts (hello-cube)
+export async function preload(preloadContext: ScenePreloadContext = {}): Promise<void> {
+  const { ctx } = getGameContext();
+
+  sceneAssets = await preloadSceneAssets(ctx, MANIFEST, {
+    onProgress(progress) {
+      preloadContext.reportProgress?.({
+        loaded: progress.loaded,
+        total: progress.total,
+        label: `Loaded ${progress.assetKind} "${progress.assetName}".`,
+      });
+    },
+  });
+}
+```
+
+The runtime calls `preload()` before calling `setup()`. `setup()` stays synchronous and can assume all assets are ready.
+
+<Note>
+  `preload()` is not part of the core `Scene` type — it is a convention used by the templates and `hello-cube`. Your runtime is responsible for calling it before `setup()`.
+</Note>
+
+## Lazy scene loading with import()
+
+For larger apps, you can defer loading a scene's module until the player actually navigates to it. This keeps the initial bundle small.
+
+```typescript
+// Load the gameplay module only when the player presses Enter
+async function goToGameplay(): Promise<void> {
+  const { setup, teardown, preload } = await import('./scenes/gameplay.js');
+
+  scenes.gameplay = { setup, teardown };
+
+  if (preload) {
+    await preload();
+  }
+
+  sceneManager.loadScene('gameplay');
+}
+```
+
+Vite splits lazily imported modules into separate chunks automatically.
+
+## Teardown responsibilities
+
+When you write a `teardown()` function, clean up everything your scene added outside the ECS world:
+
+```typescript
+export function teardown(world: World): void {
+  const { ctx } = getGameContext();
+
+  // 1. Remove Three.js objects from the scene
+  for (const entity of query(world, [MeshRef])) {
+    const mesh = getComponent(world, entity, MeshRef)?.mesh;
+    if (mesh) {
+      ctx.scene.remove(mesh);
+    }
+  }
+
+  // 2. Dispose scene-owned geometry and materials
+  for (const geometry of geometries) {
+    geometry.dispose();
+  }
+  geometries = [];
+
+  for (const material of materials) {
+    material.dispose();
+  }
+  materials = [];
+
+  // 3. Remove lights and other Three.js scene objects
+  for (const object of sceneObjects) {
+    ctx.scene.remove(object);
+  }
+  sceneObjects = [];
+
+  // 4. Dispose the asset cache if this scene loaded assets
+  if (sceneAssets) {
+    disposeAssetCache(sceneAssets.cache);
+    sceneAssets = undefined;
+  }
+
+  // 5. Remove DOM elements this scene created
+  overlay?.remove();
+  overlay = undefined;
+
+  // 6. Remove event listeners
+  window.removeEventListener('keydown', escListener);
+}
+```
+
+The `hello-cube` title scene teardown (`scenes/title.ts`) and gameplay teardown (`scenes/gameplay.ts`) show this pattern in full.
+
+## Complete example
+
+```typescript
+import { createSceneManager, createWorld } from '@arcane-engine/core';
+import type { Scene } from '@arcane-engine/core';
+import * as THREE from 'three';
+import { renderSystem, spawnMesh, createRenderer } from '@arcane-engine/renderer';
+import { registerSystem } from '@arcane-engine/core';
+
+const world = createWorld();
+const ctx = createRenderer({ background: 0x020617 });
+
+let sceneObjects: THREE.Object3D[] = [];
+
+const scenes: Record<string, Scene> = {
+  title: {
+    setup(world) {
+      const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const material = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+      spawnMesh(world, ctx, geometry, material, { x: 0, y: 0, z: 0 });
+      registerSystem(world, renderSystem(ctx));
+    },
+    teardown(world) {
+      for (const object of sceneObjects) {
+        ctx.scene.remove(object);
+      }
+      sceneObjects = [];
+    },
+  },
+
+  gameplay: {
+    setup(world) {
+      // add player, level, systems
+      registerSystem(world, renderSystem(ctx));
+    },
+    teardown(world) {
+      // clean up
+    },
+  },
+};
+
+const sceneManager = createSceneManager(world, scenes);
+sceneManager.loadScene('title');
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Loading assets" icon="images" href="/guides/asset-loading">
+    Use preload() to load textures and models before setup runs.
+  </Card>
+  <Card title="Building a first-person shooter" icon="crosshairs" href="/guides/first-person-shooter">
+    An FPS scene that uses the preload and teardown patterns.
+  </Card>
+  <Card title="Core package reference" icon="microchip" href="/packages/core">
+    Full API for createSceneManager, resetWorld, and the game loop.
+  </Card>
+  <Card title="Adding multiplayer" icon="network-wired" href="/guides/multiplayer">
+    Add a multiplayer scene alongside your single-player scenes.
+  </Card>
+</CardGroup>

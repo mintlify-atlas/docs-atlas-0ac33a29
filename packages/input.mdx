@@ -1,0 +1,267 @@
+---
+title: '@arcane-engine/input'
+description: 'Keyboard, mouse, movement, and camera systems for Arcane Engine. Covers simple 3D movement, orbit follow camera, and first-person look and movement.'
+keywords: ['input', 'keyboard', 'mouse', 'fps', 'camera', 'movement', 'pointer lock', 'arcane engine']
+---
+
+`@arcane-engine/input` turns browser events into ECS data and gives you pre-built movement and camera systems. Your gameplay systems read input state from components — they never touch the DOM directly.
+
+## Install
+
+```bash
+pnpm add @arcane-engine/input @arcane-engine/core @arcane-engine/renderer
+```
+
+## Exports
+
+### Components
+
+| Export | Description |
+|--------|-------------|
+| `InputState` | Singleton component that stores the current keyboard and mouse state |
+| `Controllable` | Tag component marking entities that respond to player input |
+| `FPSCamera` | First-person camera state: `yaw`, `pitch`, and `height` |
+
+### Types
+
+| Export | Description |
+|--------|-------------|
+| `InputManagerHandle` | Handle returned by `createInputManager` |
+| `CameraFollowOptions` | Options for `cameraFollowSystem` |
+| `FPSCameraOptions` | Options for `fpsCameraSystem` |
+
+### Functions
+
+| Export | Description |
+|--------|-------------|
+| `createInputManager(world, canvas?)` | Create a DOM-backed input manager and mirror events into ECS |
+| `movementSystem(speed?)` | WASD/arrow movement on world axes |
+| `cameraFollowSystem(ctx, options?)` | Orbit camera that follows the first controllable entity |
+| `fpsMovementSystem(speed?)` | WASD movement relative to the camera yaw direction |
+| `fpsCameraSystem(ctx, options?)` | First-person look using mouse delta |
+
+---
+
+## `createInputManager()`
+
+`createInputManager` creates one ECS entity that holds all live input state. It listens for `keydown`, `keyup`, `mousemove`, `mousedown`, and `mouseup` events on `window`.
+
+Pass the renderer canvas when you want pointer lock:
+
+```typescript
+import { createInputManager } from '@arcane-engine/input';
+
+// Simple — no pointer lock
+createInputManager(world);
+
+// FPS — clicking the canvas requests pointer lock
+createInputManager(world, ctx.renderer.domElement);
+```
+
+It returns an `InputManagerHandle`:
+
+```typescript
+interface InputManagerHandle {
+  readonly entity: Entity;  // the ECS entity that holds InputState
+  dispose(): void;          // remove all DOM event listeners
+}
+```
+
+Call `handle.dispose()` in your scene's `teardown` to clean up listeners.
+
+### `InputState` component
+
+```typescript
+const InputState = defineComponent<{
+  keys: Set<string>;                              // currently held key codes
+  mouse: { x: number; y: number; dx: number; dy: number };
+  mouseButtons: Set<number>;                      // 0=left, 1=middle, 2=right
+}>('InputState', () => ({
+  keys: new Set(),
+  mouse: { x: 0, y: 0, dx: 0, dy: 0 },
+  mouseButtons: new Set(),
+}));
+```
+
+`mouse.dx` and `mouse.dy` accumulate `MouseEvent.movementX/Y`. Systems that consume them must reset them to `0` after reading — `fpsCameraSystem` and `cameraFollowSystem` do this automatically.
+
+---
+
+## Simple movement
+
+Use `movementSystem` and `cameraFollowSystem` together for a typical third-person or top-down scene.
+
+<Steps>
+  <Step title="Create the input manager">
+    ```typescript
+    import { createInputManager } from '@arcane-engine/input';
+
+    createInputManager(world);
+    ```
+  </Step>
+  <Step title="Create a controllable entity">
+    ```typescript
+    import { addComponent, createEntity } from '@arcane-engine/core';
+    import { Controllable } from '@arcane-engine/input';
+    import { Position } from '@arcane-engine/renderer';
+
+    const player = createEntity(world);
+    addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+    addComponent(world, player, Controllable);
+    ```
+  </Step>
+  <Step title="Register the movement and camera systems">
+    ```typescript
+    import { registerSystem } from '@arcane-engine/core';
+    import { cameraFollowSystem, movementSystem } from '@arcane-engine/input';
+
+    registerSystem(world, movementSystem(5));
+    registerSystem(world, cameraFollowSystem(ctx, { radius: 8 }));
+    ```
+  </Step>
+</Steps>
+
+### `movementSystem(speed?)`
+
+Moves all `Controllable + Position` entities on world X/Z axes using WASD or arrow keys. Speed defaults to `5` metres per second.
+
+| Key | Action |
+|-----|--------|
+| W / ArrowUp | Move forward (−Z) |
+| S / ArrowDown | Move backward (+Z) |
+| A / ArrowLeft | Strafe left (−X) |
+| D / ArrowRight | Strafe right (+X) |
+
+### `cameraFollowSystem(ctx, options?)`
+
+Orbits the renderer camera around the first `Controllable + Position` entity using accumulated mouse movement.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `radius` | `number` | `10` | Distance from the followed entity |
+| `sensitivity` | `number` | `0.003` | Mouse look sensitivity in radians per pixel |
+| `initialPitch` | `number` | `0.4` | Starting up/down angle in radians |
+
+---
+
+## First-person (FPS)
+
+Use `fpsMovementSystem` and `fpsCameraSystem` together for a first-person scene. Pass the canvas to `createInputManager` so clicking requests pointer lock.
+
+```typescript
+import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+import {
+  Controllable,
+  createInputManager,
+  FPSCamera,
+  fpsCameraSystem,
+  fpsMovementSystem,
+} from '@arcane-engine/input';
+import { Position } from '@arcane-engine/renderer';
+
+createInputManager(world, ctx.renderer.domElement);
+
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 0, y: 1.5, z: 0 });
+addComponent(world, player, Controllable);
+addComponent(world, player, FPSCamera, {
+  yaw: 0,
+  pitch: 0,
+  height: 1.6,
+});
+
+registerSystem(world, fpsMovementSystem(6));
+registerSystem(world, fpsCameraSystem(ctx));
+```
+
+Click the canvas to enter pointer lock. Press `Escape` to leave it (handled by the browser).
+
+### `FPSCamera` component
+
+```typescript
+const FPSCamera = defineComponent<{
+  yaw: number;    // horizontal look angle in radians
+  pitch: number;  // vertical look angle in radians, clamped to ±85°
+  height: number; // eye height offset above Position in metres
+}>('FPSCamera', () => ({ yaw: 0, pitch: 0, height: 1.6 }));
+```
+
+### `fpsMovementSystem(speed?)`
+
+Moves entities with `Controllable + Position + FPSCamera` **relative to their look direction** (camera yaw), not on world axes. Speed defaults to `5` metres per second.
+
+| Key | Action |
+|-----|--------|
+| W / ArrowUp | Forward along yaw |
+| S / ArrowDown | Backward along yaw |
+| D / ArrowRight | Strafe right |
+| A / ArrowLeft | Strafe left |
+
+No vertical movement is applied — gravity and jumping come from `@arcane-engine/physics`.
+
+### `fpsCameraSystem(ctx, options?)`
+
+Reads `InputState.mouse.dx/dy` each tick, updates `FPSCamera.yaw/pitch`, positions the camera at the entity's `Position` plus `FPSCamera.height`, and applies rotation using Three.js `YXZ` Euler order. Clears `mouse.dx/dy` after reading.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `sensitivity` | `number` | `0.002` | Mouse look sensitivity in radians per pixel |
+
+<Tip>
+Register `fpsCameraSystem` before `renderSystem` and after any physics character controller system so the camera position reflects the final player position for that frame.
+</Tip>
+
+---
+
+## Simple vs FPS comparison
+
+<Tabs>
+  <Tab title="Simple movement">
+    ```typescript
+    import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+    import {
+      cameraFollowSystem,
+      Controllable,
+      createInputManager,
+      movementSystem,
+    } from '@arcane-engine/input';
+    import { Position } from '@arcane-engine/renderer';
+
+    createInputManager(world);
+
+    const player = createEntity(world);
+    addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+    addComponent(world, player, Controllable);
+
+    registerSystem(world, movementSystem(5));
+    registerSystem(world, cameraFollowSystem(ctx, { radius: 8 }));
+    ```
+  </Tab>
+  <Tab title="FPS movement">
+    ```typescript
+    import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+    import {
+      Controllable,
+      createInputManager,
+      FPSCamera,
+      fpsCameraSystem,
+      fpsMovementSystem,
+    } from '@arcane-engine/input';
+    import { Position } from '@arcane-engine/renderer';
+
+    createInputManager(world, ctx.renderer.domElement);
+
+    const player = createEntity(world);
+    addComponent(world, player, Position, { x: 0, y: 1.5, z: 0 });
+    addComponent(world, player, Controllable);
+    addComponent(world, player, FPSCamera, { yaw: 0, pitch: 0, height: 1.6 });
+
+    registerSystem(world, fpsMovementSystem(6));
+    registerSystem(world, fpsCameraSystem(ctx));
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+When using physics, your movement stack may come from `@arcane-engine/physics` instead of `fpsMovementSystem`. The `FPSCamera` component and `fpsCameraSystem` still apply for the look direction.
+</Note>

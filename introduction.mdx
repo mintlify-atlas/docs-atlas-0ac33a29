@@ -1,0 +1,82 @@
+---
+title: "Introduction"
+description: "Arcane Engine is a TypeScript framework for building 3D browser games with ECS, Three.js rendering, physics, input, and multiplayer support."
+---
+
+Arcane Engine is a small framework for making 3D browser games with TypeScript and Three.js. It handles the boring setup — rendering, input, physics, asset loading, scene management — so you can focus on your game logic.
+
+The engine is organized as a monorepo of focused packages. You can use just the ECS core, or layer in the renderer, assets, physics, and input packages as your game grows.
+
+## The ECS mental model
+
+Arcane Engine uses ECS (Entity-Component-System) for all game logic. Every moving part in your game maps to one of four concepts:
+
+| Word | Plain meaning |
+|---|---|
+| Entity | A thing in the game. It is just a number. |
+| Component | A plain object with facts about that thing. |
+| System | A function that updates matching things every frame. |
+| Scene | One screen or game state, like `title` or `gameplay`. |
+
+For example: the player is an entity, `Position` is a component, movement is a system, and the title screen is a scene.
+
+If ECS is new to you, read the [ECS concepts](/ecs-concepts) page before writing any code.
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Scaffold a new game or run the hello-cube example in minutes.
+  </Card>
+  <Card title="ECS concepts" icon="cubes" href="/ecs-concepts">
+    Learn entities, components, systems, scenes, and queries with real code.
+  </Card>
+  <Card title="Core package" icon="microchip" href="/packages/core">
+    Full reference for worlds, entities, queries, and the game loop.
+  </Card>
+  <Card title="API reference" icon="code" href="/api/core/world">
+    Every exported function and type across all packages.
+  </Card>
+</CardGroup>
+
+## Packages
+
+Arcane Engine ships as a set of independent packages. Install only what you need.
+
+| Package | What it does |
+|---|---|
+| `@arcane-engine/core` | ECS primitives, query engine, game loop, scene manager |
+| `@arcane-engine/renderer` | Three.js setup, transform components, `spawnMesh`, `renderSystem` |
+| `@arcane-engine/assets` | Textures, glTF/GLB loading, repeated model spawning, animation playback, scene preload |
+| `@arcane-engine/input` | Shared input state, movement, follow camera, FPS look |
+| `@arcane-engine/physics` | Rapier world, rigid bodies, colliders, raycast, character controller |
+| `@arcane-engine/gameplay` | Health, damage, game state, spawn points, and standard interaction flow |
+| `@arcane-engine/server` | Tiny Node relay for multiplayer browser demos |
+| `@arcane-engine/create-arcane` | CLI for scaffolding a new game |
+
+<Note>
+  `@arcane-engine/core` is the only required package. All other packages are optional and build on top of it.
+</Note>
+
+## The hello-cube example
+
+`examples/hello-cube` is the best place to see the whole engine working together. It is a larger teaching example that shows scene switching, renderer setup, texture and model loading, animation, physics, first-person movement, multiplayer, and touch controls.
+
+Run it from the repo root:
+
+```bash
+pnpm install
+pnpm --filter hello-cube dev
+```
+
+Once open in your browser, use these keys to navigate between scenes:
+
+- `Enter` — beginner walkthrough scene
+- `P` — physics playground
+- `F` — FPS scene
+- `M` — multiplayer scene
+
+The FPS and multiplayer helper files are designed to be copied into your own project:
+
+- `examples/hello-cube/src/fpsSceneRuntime.ts`
+- `examples/hello-cube/src/fpsPlayerSetup.ts`

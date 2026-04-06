@@ -1,0 +1,179 @@
+---
+title: 'Mesh helpers'
+description: 'spawnMesh() and renderSystem() — helpers for creating visible entities and syncing ECS transforms to Three.js each frame.'
+---
+
+The renderer package ships two helpers that cover the most common scene-building tasks: `spawnMesh()` to create a visible entity in one call, and `renderSystem()` to synchronize ECS transform components to Three.js and submit each frame.
+
+---
+
+## spawnMesh(world, ctx, geometry, material, position?)
+
+Creates an entity, attaches a `THREE.Mesh` to the scene, and wires up the four transform components (`Position`, `Rotation`, `Scale`, `MeshRef`) in one call. Returns the entity ID.
+
+This is the fastest way to get a visible object into the world. If you need to attach a pre-built mesh (such as a loaded GLTF model) to an entity, create the entity and add components manually instead — see [Transform components](/api/renderer/components).
+
+<ParamField path="world" type="World" required>
+  The ECS world returned by `createWorld()` from `@arcane-engine/core`.
+</ParamField>
+
+<ParamField path="ctx" type="RendererContext" required>
+  The context returned by `createRenderer()`. The mesh is added to `ctx.scene`.
+</ParamField>
+
+<ParamField path="geometry" type="THREE.BufferGeometry" required>
+  Any Three.js geometry instance. Examples: `BoxGeometry`, `SphereGeometry`, `PlaneGeometry`, or a custom `BufferGeometry`.
+</ParamField>
+
+<ParamField path="material" type="THREE.Material" required>
+  Any Three.js material instance. Examples: `MeshStandardMaterial`, `MeshBasicMaterial`.
+</ParamField>
+
+<ParamField path="position" type="{ x?: number; y?: number; z?: number }">
+  Initial world-space position. Each axis defaults to `0` if omitted. Passing no argument is equivalent to `{ x: 0, y: 0, z: 0 }`.
+</ParamField>
+
+**Returns:** `Entity` (`number`)
+
+The entity has these components set after the call:
+
+| Component | Initial value |
+|-----------|---------------|
+| `Position` | `position` argument or `{ x: 0, y: 0, z: 0 }` |
+| `Rotation` | `{ x: 0, y: 0, z: 0 }` |
+| `Scale` | `{ x: 1, y: 1, z: 1 }` |
+| `MeshRef` | `{ mesh }` — the newly created `THREE.Mesh` |
+
+```typescript
+import { createWorld } from '@arcane-engine/core';
+import { createRenderer, spawnMesh } from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const world = createWorld();
+const ctx = createRenderer({ background: 0x020617 });
+
+const geometry = new THREE.BoxGeometry(1, 1, 1);
+const material = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+
+// Spawn at the origin
+const cube = spawnMesh(world, ctx, geometry, material);
+
+// Spawn at a specific position
+const cube2 = spawnMesh(world, ctx, geometry, material, { x: 2, y: 0, z: 0 });
+```
+
+---
+
+## renderSystem(ctx)
+
+Returns a `SystemFn` that syncs ECS transform components to Three.js meshes and then calls `renderer.render(scene, camera)` to submit the frame.
+
+Register it with `registerSystem()` from `@arcane-engine/core`. It must run **after** any system that changes `Position`, `Rotation`, or `Scale` — otherwise the mesh positions will lag one frame behind the ECS state.
+
+<ParamField path="ctx" type="RendererContext" required>
+  The context returned by `createRenderer()`.
+</ParamField>
+
+**Returns:** `SystemFn` — a `(world: World, dt: number) => void` function suitable for `registerSystem`.
+
+### What it does each frame
+
+For every entity that has both `Position` and `MeshRef` (with a non-null `mesh`):
+
+1. Calls `mesh.position.set(pos.x, pos.y, pos.z)`.
+2. If the entity has `Rotation`, calls `mesh.rotation.set(rot.x, rot.y, rot.z)`.
+3. If the entity has `Scale`, calls `mesh.scale.set(scale.x, scale.y, scale.z)`.
+
+After processing all entities, calls `ctx.renderer.render(ctx.scene, ctx.camera)`.
+
+```typescript
+import { createWorld, registerSystem } from '@arcane-engine/core';
+import { createRenderer, renderSystem, spawnMesh } from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const world = createWorld();
+const ctx = createRenderer({ background: 0x020617, shadowMap: true });
+
+spawnMesh(
+  world,
+  ctx,
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: 0x38bdf8 }),
+  { x: 0, y: 0, z: 0 },
+);
+
+// Register renderSystem last so it runs after movement and physics
+registerSystem(world, renderSystem(ctx));
+```
+
+---
+
+## spawnMesh vs adding components manually
+
+| | `spawnMesh()` | Manual `addComponent()` |
+|---|---|---|
+| **Use when** | You have a geometry and material and want a visible entity immediately | You need to attach an existing Three.js object (GLTF root, instanced mesh, etc.) |
+| **Creates** | A new `THREE.Mesh` from your geometry + material | You create the `Object3D` yourself |
+| **Adds to scene** | Yes — calls `ctx.scene.add(mesh)` | You call `ctx.scene.add(...)` yourself |
+| **Components** | `Position`, `Rotation`, `Scale`, `MeshRef` | You add whichever components you need |
+
+```typescript
+// spawnMesh — one call for procedural geometry
+const entity = spawnMesh(world, ctx, new THREE.SphereGeometry(0.5), material);
+
+// Manual — attach a pre-existing object (e.g. from @arcane-engine/assets)
+import { createEntity, addComponent } from '@arcane-engine/core';
+import { Position, Rotation, Scale, MeshRef } from '@arcane-engine/renderer';
+
+const entity = createEntity(world);
+const gltfRoot = loadedModel.scene; // THREE.Object3D from a GLTF loader
+ctx.scene.add(gltfRoot);
+
+addComponent(world, entity, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, entity, Rotation);
+addComponent(world, entity, Scale);
+addComponent(world, entity, MeshRef, { mesh: gltfRoot });
+```
+
+---
+
+## Full example
+
+```typescript
+import { createWorld, createEntity, addComponent, registerSystem } from '@arcane-engine/core';
+import {
+  createRenderer,
+  addEnvironmentLighting,
+  addDirectionalShadowLight,
+  renderSystem,
+  spawnMesh,
+  Position,
+  Rotation,
+} from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const world = createWorld();
+const ctx = createRenderer({
+  background: 0x020617,
+  maxPixelRatio: 2,
+  shadowMap: true,
+});
+
+addEnvironmentLighting(ctx, { ambientIntensity: 0.3, hemisphereIntensity: 1.1 });
+addDirectionalShadowLight(ctx, { position: { x: 8, y: 12, z: 10 } });
+
+// Spawn a box at the origin
+const cube = spawnMesh(
+  world,
+  ctx,
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: 0x38bdf8 }),
+);
+
+// Move it up one unit via the ECS component
+const pos = getComponent(world, cube, Position)!;
+pos.y = 1;
+
+// renderSystem must run last — after any movement or physics systems
+registerSystem(world, renderSystem(ctx));
+```

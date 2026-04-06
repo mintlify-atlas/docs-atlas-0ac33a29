@@ -1,0 +1,285 @@
+---
+title: "Building a first-person shooter"
+description: "Wire up FPS movement, pointer lock, and a physics-backed character controller in Arcane Engine."
+keywords: ["fps", "first-person shooter", "pointer lock", "character controller", "physics", "FPSCamera"]
+---
+
+This guide walks through building a first-person shooter scene from scratch: a physics-backed player that moves relative to the camera, pointer lock for mouse look, and solid level geometry the character can walk on.
+
+<Note>
+  The `examples/hello-cube` example ships a complete FPS scene. `src/fpsSceneRuntime.ts` and `src/fpsPlayerSetup.ts` are the canonical copy-from-here helpers for everything covered here.
+</Note>
+
+## System stack overview
+
+An FPS scene in Arcane Engine runs four systems every frame in this exact order:
+
+| System | Package | What it does |
+|---|---|---|
+| `physicsSystem(ctx)` | `@arcane-engine/physics` | Steps the Rapier simulation and syncs `Position`/`Rotation` back into ECS |
+| `characterControllerSystem(ctx)` | `@arcane-engine/physics` | Reads input, moves the kinematic player body, resolves collisions |
+| `fpsCameraSystem(ctx)` | `@arcane-engine/input` | Consumes `mouse.dx`/`mouse.dy` to update yaw and pitch on the camera |
+| `renderSystem(ctx)` | `@arcane-engine/renderer` | Syncs ECS transforms into Three.js and draws the frame |
+
+Register them in that order. Each system depends on the output of the previous one.
+
+## Prerequisites
+
+Physics is loaded from a WASM binary. Call `await initPhysics()` once before any scene that uses it. The `hello-cube` example wraps this in a small guard:
+
+```typescript
+// src/ensurePhysicsReady.ts pattern
+import { initPhysics } from '@arcane-engine/physics';
+
+let ready = false;
+
+export async function ensurePhysicsReady(): Promise<void> {
+  if (ready) return;
+  await initPhysics();
+  ready = true;
+}
+```
+
+Call it from your scene's `preload()` function:
+
+```typescript
+// scenes/fps.ts
+export async function preload(): Promise<void> {
+  await ensurePhysicsReady();
+}
+```
+
+## Setting up the renderer with pointer lock
+
+Pass `ctx.renderer.domElement` to `createInputManager` to enable pointer lock. Without the canvas argument, mouse delta is not captured.
+
+```typescript
+import { createInputManager } from '@arcane-engine/input';
+import { createPhysicsContext } from '@arcane-engine/physics';
+
+export function setup(world: World): void {
+  const physicsCtx = createPhysicsContext();
+
+  // Pass the canvas to enable pointer lock on click
+  createInputManager(world, ctx.renderer.domElement);
+
+  // ... rest of setup
+}
+```
+
+Click the canvas to enter pointer lock. Press `Escape` to leave it.
+
+<Tip>
+  Create a fresh `PhysicsContext` inside each scene's `setup()`. Do not share a context across scenes.
+</Tip>
+
+## Creating the player entity
+
+The player needs six components. Each one is handled by a different system in the stack.
+
+```typescript
+import { addComponent, createEntity } from '@arcane-engine/core';
+import { Controllable, FPSCamera } from '@arcane-engine/input';
+import { BoxCollider, CharacterController, RigidBody } from '@arcane-engine/physics';
+import { Position } from '@arcane-engine/renderer';
+
+const player = createEntity(world);
+
+// Position: where the player starts
+addComponent(world, player, Position, { x: 0, y: 2, z: 0 });
+
+// RigidBody set to kinematic — your code moves it, Rapier resolves collisions
+addComponent(world, player, RigidBody, { type: 'kinematic' });
+
+// BoxCollider: the capsule-approximating hitbox (half-extents)
+addComponent(world, player, BoxCollider, { hx: 0.4, hy: 0.9, hz: 0.4 });
+
+// FPSCamera: yaw/pitch state and camera eye height above the entity origin
+addComponent(world, player, FPSCamera, { yaw: 0, pitch: 0, height: 1.7 });
+
+// CharacterController: movement speed and jump state
+addComponent(world, player, CharacterController, {
+  speed: 6,
+  jumpSpeed: 7,
+  grounded: false,
+  _velocityY: 0,
+});
+
+// Controllable: marks this entity as the one the input system drives
+addComponent(world, player, Controllable);
+```
+
+The `hello-cube` example encapsulates this pattern in `spawnFpsPlayerRig()` in `src/fpsPlayerSetup.ts`:
+
+```typescript
+// src/fpsPlayerSetup.ts
+export function spawnFpsPlayerRig(
+  world: World,
+  options?: SpawnFpsPlayerRigOptions,
+): Entity {
+  const spawn = options?.spawn ?? PLAYER_SPAWN;
+  const moveSpeed = options?.moveSpeed ?? PLAYER_MOVE_SPEED;
+  const jumpSpeed = options?.jumpSpeed ?? PLAYER_JUMP_SPEED;
+
+  const player = createEntity(world);
+  addComponent(world, player, Position, { ...spawn });
+  addComponent(world, player, RigidBody, { type: 'kinematic' });
+  addComponent(world, player, BoxCollider, { hx: 0.4, hy: 0.9, hz: 0.4 });
+  addComponent(world, player, FPSCamera, { yaw: 0, pitch: 0, height: 1.7 });
+  addComponent(world, player, CharacterController, {
+    speed: moveSpeed,
+    jumpSpeed,
+    grounded: false,
+    _velocityY: 0,
+  });
+  addComponent(world, player, Controllable);
+
+  return player;
+}
+```
+
+## Registering the FPS system stack
+
+Register the four systems after you create the player entity. Order matters.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import { fpsCameraSystem } from '@arcane-engine/input';
+import {
+  characterControllerSystem,
+  physicsSystem,
+} from '@arcane-engine/physics';
+import { renderSystem } from '@arcane-engine/renderer';
+
+export function setup(world: World): void {
+  // ... create entities above
+
+  registerSystem(world, physicsSystem(physicsCtx));
+  registerSystem(world, characterControllerSystem(physicsCtx));
+  registerSystem(world, fpsCameraSystem(ctx));
+  registerSystem(world, renderSystem(ctx));
+}
+```
+
+This is exactly how `scenes/fps-test.ts` in `hello-cube` registers its systems.
+
+## Camera height and FPS look configuration
+
+The `height` field on `FPSCamera` sets how far above the entity origin the camera eye sits. A value of `1.7` places the camera at roughly eye level for a standing player whose collider origin is at their feet.
+
+```typescript
+addComponent(world, player, FPSCamera, {
+  yaw: 0,     // horizontal look angle in radians
+  pitch: 0,   // vertical look angle in radians
+  height: 1.7,
+});
+```
+
+`fpsCameraSystem` reads `mouse.dx` and `mouse.dy` each frame and applies them to `yaw` and `pitch`. Mouse sensitivity is built into the system. `fpsMovementSystem` (from `@arcane-engine/input`) moves on camera-relative axes — but when you use the physics stack, `characterControllerSystem` handles movement instead.
+
+## Creating level geometry
+
+Level geometry uses `RigidBody` with `type: 'fixed'`. Fixed bodies do not move under simulation — they are walls and floors.
+
+```typescript
+import { addComponent, createEntity } from '@arcane-engine/core';
+import { BoxCollider, RigidBody } from '@arcane-engine/physics';
+import { Position, Rotation } from '@arcane-engine/renderer';
+
+// Floor
+const floor = createEntity(world);
+addComponent(world, floor, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, floor, Rotation);
+addComponent(world, floor, RigidBody, { type: 'fixed' });
+addComponent(world, floor, BoxCollider, { hx: 20, hy: 0.5, hz: 20 });
+
+// North wall
+const northWall = createEntity(world);
+addComponent(world, northWall, Position, { x: 0, y: 2, z: -20 });
+addComponent(world, northWall, Rotation);
+addComponent(world, northWall, RigidBody, { type: 'fixed' });
+addComponent(world, northWall, BoxCollider, { hx: 20, hy: 4, hz: 0.5 });
+```
+
+<Warning>
+  Always add `Rotation` to physics entities even if you do not rotate them. Rapier needs it to initialize the collider orientation.
+</Warning>
+
+## Putting it all together
+
+Here is a minimal FPS scene that pulls all the pieces together:
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import type { World } from '@arcane-engine/core';
+import { fpsCameraSystem } from '@arcane-engine/input';
+import {
+  characterControllerSystem,
+  initPhysics,
+  createPhysicsContext,
+  physicsSystem,
+} from '@arcane-engine/physics';
+import { renderSystem } from '@arcane-engine/renderer';
+
+let physicsCtx: ReturnType<typeof createPhysicsContext> | undefined;
+
+export async function preload(): Promise<void> {
+  await initPhysics();
+}
+
+export function setup(world: World): void {
+  const { ctx } = getGameContext(); // your renderer context
+  physicsCtx = createPhysicsContext();
+
+  createInputManager(world, ctx.renderer.domElement);
+
+  // Create floor
+  const floor = createEntity(world);
+  addComponent(world, floor, Position, { x: 0, y: 0, z: 0 });
+  addComponent(world, floor, Rotation);
+  addComponent(world, floor, RigidBody, { type: 'fixed' });
+  addComponent(world, floor, BoxCollider, { hx: 20, hy: 0.5, hz: 20 });
+
+  // Create player
+  const player = createEntity(world);
+  addComponent(world, player, Position, { x: 0, y: 2, z: 5 });
+  addComponent(world, player, RigidBody, { type: 'kinematic' });
+  addComponent(world, player, BoxCollider, { hx: 0.4, hy: 0.9, hz: 0.4 });
+  addComponent(world, player, FPSCamera, { yaw: 0, pitch: 0, height: 1.7 });
+  addComponent(world, player, CharacterController, {
+    speed: 6,
+    jumpSpeed: 7,
+    grounded: false,
+    _velocityY: 0,
+  });
+  addComponent(world, player, Controllable);
+
+  // Register systems in order
+  registerSystem(world, physicsSystem(physicsCtx));
+  registerSystem(world, characterControllerSystem(physicsCtx));
+  registerSystem(world, fpsCameraSystem(ctx));
+  registerSystem(world, renderSystem(ctx));
+}
+
+export function teardown(world: World): void {
+  physicsCtx = undefined;
+  // remove meshes, dispose geometry and materials
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Adding multiplayer" icon="network-wired" href="/guides/multiplayer">
+    Sync your FPS scene over the relay server.
+  </Card>
+  <Card title="Loading assets" icon="images" href="/guides/asset-loading">
+    Add textures and 3D models to your level.
+  </Card>
+  <Card title="Physics package" icon="atom" href="/packages/physics">
+    Full reference for rigid bodies, colliders, and raycasts.
+  </Card>
+  <Card title="Input package" icon="gamepad" href="/packages/input">
+    Full reference for `FPSCamera`, `Controllable`, and pointer lock.
+  </Card>
+</CardGroup>

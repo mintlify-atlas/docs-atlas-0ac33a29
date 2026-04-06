@@ -1,0 +1,356 @@
+---
+title: '@arcane-engine/core'
+description: 'The ECS backbone of Arcane Engine. Provides worlds, entities, components, queries, systems, the game loop, and scene management.'
+keywords: ['ecs', 'entity component system', 'world', 'game loop', 'scenes', 'arcane engine']
+---
+
+`@arcane-engine/core` is the game-logic backbone of Arcane Engine. It has no opinions about rendering, physics, or input — it is purely the ECS runtime.
+
+<CardGroup cols={2}>
+  <Card title="Renderer" icon="cube" href="/packages/renderer">
+    Three.js helpers and transform components.
+  </Card>
+  <Card title="Input" icon="gamepad" href="/packages/input">
+    Keyboard, mouse, movement, and camera systems.
+  </Card>
+  <Card title="Assets" icon="image" href="/packages/assets">
+    Textures, models, animation, and preloading.
+  </Card>
+</CardGroup>
+
+## Install
+
+```bash
+pnpm add @arcane-engine/core
+```
+
+## Mental model
+
+| Concept | What it is |
+|---------|-----------|
+| **Entity** | A plain integer ID — nothing more |
+| **Component** | A plain object attached to an entity |
+| **System** | A function that runs every frame and updates matching entities |
+| **World** | The container that holds everything |
+
+## Quick start
+
+```typescript
+import {
+  addComponent,
+  createEntity,
+  createWorld,
+  defineComponent,
+  getComponent,
+  query,
+  registerSystem,
+  runSystems,
+} from '@arcane-engine/core';
+import type { SystemFn, World } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Velocity = defineComponent('Velocity', () => ({ x: 0, y: 0, z: 0 }));
+
+const movementSystem: SystemFn = (world: World, dt: number): void => {
+  for (const entity of query(world, [Position, Velocity])) {
+    const position = getComponent(world, entity, Position)!;
+    const velocity = getComponent(world, entity, Velocity)!;
+
+    position.x += velocity.x * dt;
+    position.y += velocity.y * dt;
+    position.z += velocity.z * dt;
+  }
+};
+
+const world = createWorld();
+const player = createEntity(world);
+
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, player, Velocity, { x: 2, y: 0, z: 0 });
+
+registerSystem(world, movementSystem);
+runSystems(world, 1 / 60);
+```
+
+## Exports
+
+### Types
+
+| Export | Description |
+|--------|-------------|
+| `ComponentType<T>` | Shape of a component definition returned by `defineComponent` |
+| `Entity` | `number` — an entity ID |
+| `SystemFn` | `(world: World, dt: number) => void` |
+| `World` | The central ECS container interface |
+| `GameLoopOptions` | Options accepted by `createGameLoop` |
+| `GameLoopHandle` | Control handle returned by `createGameLoop` |
+| `Scene` | Scene lifecycle hooks (`setup`, optional `teardown`) |
+| `SceneManager` | Interface for loading named scenes |
+
+### Functions
+
+| Export | Description |
+|--------|-------------|
+| `defineComponent(name, defaultFn)` | Define a new component type |
+| `createWorld()` | Create a new, empty world |
+| `resetWorld(world)` | Reset a world back to its initial empty state |
+| `createEntity(world)` | Allocate a new entity and return its ID |
+| `destroyEntity(world, entity)` | Remove an entity and all its component data |
+| `addComponent(world, entity, type, data?)` | Attach a component to an entity |
+| `removeComponent(world, entity, type)` | Remove a component from an entity |
+| `getComponent(world, entity, type)` | Retrieve component data from an entity |
+| `hasComponent(world, entity, type)` | Return `true` if the entity has the component |
+| `query(world, [Component, ...])` | Return all entity IDs that have every listed component |
+| `registerSystem(world, system)` | Register a system to run each frame |
+| `unregisterSystem(world, system)` | Unregister a previously added system |
+| `runSystems(world, dt)` | Run every registered system in registration order |
+| `createGameLoop(options)` | Create a browser game loop with fixed ticks and render callback |
+| `createSceneManager(world, scenes)` | Create a scene manager for a set of named scenes |
+
+---
+
+## World
+
+`createWorld()` returns a `World` — the central container for all ECS state.
+
+```typescript
+import { createWorld } from '@arcane-engine/core';
+
+const world = createWorld();
+```
+
+The `World` interface holds:
+
+- `entities` — a `Set<Entity>` of all live entity IDs
+- `components` — component stores keyed by component name
+- `systems` — registered systems run in order by `runSystems()`
+- `entityMasks` — per-entity bitmask for fast queries
+- `componentBits` — bit assigned to each component type name
+
+To wipe a world and start fresh (used internally by the scene manager):
+
+```typescript
+import { resetWorld } from '@arcane-engine/core';
+
+resetWorld(world);
+```
+
+<Warning>
+`resetWorld` clears all entities, components, and systems. The scene manager calls this automatically between scene transitions — you rarely need it directly.
+</Warning>
+
+---
+
+## Entities
+
+An entity is just an integer. No class, no methods.
+
+```typescript
+import { createEntity, destroyEntity } from '@arcane-engine/core';
+
+const player = createEntity(world);   // returns a number, e.g. 0
+const enemy  = createEntity(world);   // 1, 2, 3...
+
+// Remove the entity and all its component data
+destroyEntity(world, enemy);
+```
+
+`destroyEntity` is safe to call on a non-existent entity — it is a no-op.
+
+---
+
+## Components
+
+Components are plain objects defined with `defineComponent`. The second argument is a factory that returns a fresh default value.
+
+```typescript
+import { defineComponent } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Health   = defineComponent('Health',   () => ({ current: 100, max: 100 }));
+```
+
+<Note>
+Component constants are named in PascalCase by convention. The first argument to `defineComponent` must be a unique string — it is used as the internal key.
+</Note>
+
+### Adding and removing components
+
+```typescript
+import { addComponent, removeComponent } from '@arcane-engine/core';
+
+// Add with default values
+addComponent(world, player, Position);
+
+// Add with partial overrides merged on top of defaults
+addComponent(world, player, Position, { x: 5, y: 0, z: 10 });
+
+// If the entity already has the component, its data is replaced.
+removeComponent(world, player, Position);
+```
+
+### Reading components
+
+```typescript
+import { getComponent, hasComponent } from '@arcane-engine/core';
+
+const pos = getComponent(world, player, Position);
+// pos is `{ x: number; y: number; z: number } | undefined`
+
+if (hasComponent(world, player, Health)) {
+  const health = getComponent(world, player, Health)!;
+  health.current -= 10;
+}
+```
+
+---
+
+## Queries
+
+`query(world, [ComponentA, ComponentB, ...])` returns every entity that has **all** of the listed components. It uses a bigint bitmask intersection — one bitwise AND per entity.
+
+```typescript
+import { query, getComponent } from '@arcane-engine/core';
+
+// Returns Entity[] — all entities with both Position and Velocity
+for (const entity of query(world, [Position, Velocity])) {
+  const pos = getComponent(world, entity, Position)!;
+  const vel = getComponent(world, entity, Velocity)!;
+
+  pos.x += vel.x * dt;
+  pos.z += vel.z * dt;
+}
+```
+
+Passing an empty array returns all live entities:
+
+```typescript
+const allEntities = query(world, []);
+```
+
+---
+
+## Systems
+
+A system is a plain function with the signature `(world: World, dt: number) => void`. `dt` is always in **seconds**.
+
+```typescript
+import type { SystemFn, World } from '@arcane-engine/core';
+import { registerSystem, unregisterSystem, runSystems } from '@arcane-engine/core';
+
+const gravitySystem: SystemFn = (world: World, dt: number): void => {
+  for (const entity of query(world, [Velocity])) {
+    const vel = getComponent(world, entity, Velocity)!;
+    vel.y -= 9.8 * dt;
+  }
+};
+
+registerSystem(world, gravitySystem);
+
+// Run all registered systems with the current frame delta
+runSystems(world, dt);
+
+// Remove a system (no-op if not found)
+unregisterSystem(world, gravitySystem);
+```
+
+Systems run in the order they are registered.
+
+---
+
+## Game loop
+
+`createGameLoop` provides a fixed-timestep loop with an interpolated render callback. The fixed step defaults to `1/60` seconds.
+
+```typescript
+import { createGameLoop, runSystems } from '@arcane-engine/core';
+
+const loop = createGameLoop({
+  fixedStep: 1 / 60,            // optional, defaults to 1/60
+  onTick(dt) {
+    // called once per fixed step — run your ECS systems here
+    runSystems(world, dt);
+  },
+  onRender(alpha) {
+    // called every animation frame
+    // alpha is the interpolation fraction [0, 1] between ticks
+    ctx.renderer.render(ctx.scene, ctx.camera);
+  },
+});
+
+loop.start();
+
+// Later:
+loop.stop();
+loop.isRunning(); // false
+```
+
+<Note>
+The game loop caps elapsed time at 200 ms per frame to prevent a "spiral of death" when the tab is backgrounded.
+</Note>
+
+The `GameLoopHandle` gives you three methods:
+
+| Method | Description |
+|--------|-------------|
+| `start()` | Start scheduling animation frames |
+| `stop()` | Stop the loop and cancel the pending frame |
+| `isRunning()` | Return whether the loop is currently running |
+
+---
+
+## Scenes
+
+Scenes are plain objects with a `setup` function and an optional `teardown` function.
+
+```typescript
+import type { Scene } from '@arcane-engine/core';
+
+const titleScene: Scene = {
+  setup(world) {
+    // create entities and register systems for this screen
+  },
+  teardown(world) {
+    // remove scene-owned DOM elements or renderer objects
+  },
+};
+```
+
+`createSceneManager(world, scenes)` manages transitions between named scenes:
+
+```typescript
+import { createSceneManager } from '@arcane-engine/core';
+import type { Scene } from '@arcane-engine/core';
+
+const scenes: Record<string, Scene> = {
+  title: {
+    setup(world) { /* ... */ },
+  },
+  game: {
+    setup(world) { /* ... */ },
+    teardown(world) { /* ... */ },
+  },
+};
+
+const sceneManager = createSceneManager(world, scenes);
+
+// Load the first scene
+sceneManager.loadScene('title');
+
+// Transition — teardown runs, world resets, then setup runs
+sceneManager.loadScene('game');
+
+sceneManager.getCurrentSceneName(); // 'game'
+```
+
+When `loadScene(name)` is called:
+
+<Steps>
+  <Step title="Teardown">The current scene's `teardown(world)` is called if it exists.</Step>
+  <Step title="Reset">The ECS world is fully reset — all entities, components, and systems are cleared.</Step>
+  <Step title="Setup">The new scene's `setup(world)` is called to populate the world.</Step>
+</Steps>
+
+<Warning>
+Because `resetWorld` clears registered systems, every scene's `setup` must re-register any systems it needs.
+</Warning>

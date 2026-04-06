@@ -1,0 +1,552 @@
+---
+title: '@arcane-engine/physics API'
+description: 'Complete API reference for the @arcane-engine/physics package — Rapier rigid bodies, colliders, character controller, raycasts, and trigger volumes.'
+keywords: ['physics', 'rapier', 'rigid body', 'collider', 'raycast', 'trigger', 'character controller']
+---
+
+The `@arcane-engine/physics` package adds optional physics simulation to Arcane Engine, powered by [Rapier](https://rapier.rs/). It provides rigid bodies, box colliders, trigger volumes, raycasts, and an FPS-style character controller.
+
+## Installation
+
+```bash
+pnpm add @arcane-engine/physics @arcane-engine/core @arcane-engine/input @arcane-engine/renderer
+```
+
+---
+
+## Initialization
+
+### `initPhysics`
+
+```typescript
+async function initPhysics(): Promise<void>
+```
+
+Initializes the Rapier WASM module. You must call and await this once before calling `createPhysicsContext`. Subsequent calls are no-ops and resolve immediately.
+
+```typescript
+await initPhysics();
+const physics = createPhysicsContext();
+```
+
+<Warning>
+  `createPhysicsContext` will throw if called before `initPhysics` has resolved.
+</Warning>
+
+---
+
+### `createPhysicsContext`
+
+```typescript
+function createPhysicsContext(options?: PhysicsOptions): PhysicsContext
+```
+
+Creates a new Rapier physics world. Create one context per active physics scene — do not reuse contexts across scenes.
+
+<ParamField path="options" type="PhysicsOptions">
+  Optional configuration.
+
+  <Expandable title="PhysicsOptions">
+    <ResponseField name="gravity" type="GravityOptions">
+      World-space gravity in m/s². Defaults to `{ x: 0, y: -9.81, z: 0 }` (standard Earth gravity downward).
+
+      <Expandable title="GravityOptions">
+        <ResponseField name="x" type="number" default="0">
+          Gravity along the X axis.
+        </ResponseField>
+        <ResponseField name="y" type="number" default="-9.81">
+          Gravity along the Y axis.
+        </ResponseField>
+        <ResponseField name="z" type="number" default="0">
+          Gravity along the Z axis.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `PhysicsContext`
+
+<ResponseField name="world" type="RAPIER.World">
+  The underlying Rapier physics world.
+</ResponseField>
+
+<ResponseField name="colliderEntities" type="Map<number, Entity>">
+  Internal collider-handle-to-entity lookup used by `raycast` and trigger helpers. Do not mutate directly.
+</ResponseField>
+
+```typescript
+await initPhysics();
+
+// Default gravity
+const physics = createPhysicsContext();
+
+// Custom gravity (e.g. low-gravity environment)
+const physics = createPhysicsContext({ gravity: { y: -3 } });
+```
+
+---
+
+## Systems
+
+### `physicsSystem`
+
+```typescript
+function physicsSystem(ctx: PhysicsContext): SystemFn
+```
+
+Returns a system that:
+
+1. Lazily creates Rapier rigid bodies for entities that have both `RigidBody` and `BoxCollider` but no `RapierBodyRef`.
+2. Steps the Rapier world by one fixed tick.
+3. Syncs dynamic body transforms back into ECS `Position` and `Rotation` components.
+
+Register this system after spawning physics entities and before the render system.
+
+<ParamField path="ctx" type="PhysicsContext" required>
+  The physics context created by `createPhysicsContext`.
+</ParamField>
+
+**Returns** `SystemFn`.
+
+```typescript
+const physics = createPhysicsContext();
+registerSystem(world, physicsSystem(physics));
+registerSystem(world, renderSystem(rendererCtx));
+```
+
+---
+
+### `characterControllerSystem`
+
+```typescript
+function characterControllerSystem(physCtx: PhysicsContext): SystemFn
+```
+
+Returns a system that moves kinematic bodies using Rapier's kinematic character controller. Reads WASD + Space from the shared `InputState` entity and facing direction from `FPSCamera`.
+
+The entity must have all of: `CharacterController`, `RigidBody` (type `'kinematic'`), `RapierBodyRef`, `Position`, and `FPSCamera`.
+
+Register **after** `physicsSystem` and **before** `fpsCameraSystem`.
+
+<ParamField path="physCtx" type="PhysicsContext" required>
+  The shared Rapier world from `createPhysicsContext`.
+</ParamField>
+
+**Returns** `SystemFn`.
+
+**Recommended FPS stack order:**
+
+```typescript
+registerSystem(world, physicsSystem(physicsCtx));
+registerSystem(world, characterControllerSystem(physicsCtx));
+registerSystem(world, fpsCameraSystem(rendererCtx));
+registerSystem(world, renderSystem(rendererCtx));
+```
+
+---
+
+### `triggerVolumeSystem`
+
+```typescript
+function triggerVolumeSystem(ctx: PhysicsContext): SystemFn
+```
+
+Returns a system that creates Rapier sensor colliders for `TriggerVolume` entities and computes enter/stay/exit sets each tick. Updates `TriggerVolume.entities`, `TriggerVolume.entered`, and `TriggerVolume.exited`.
+
+Register this **after** `physicsSystem`.
+
+<ParamField path="ctx" type="PhysicsContext" required>
+  The physics context.
+</ParamField>
+
+**Returns** `SystemFn`.
+
+---
+
+## Raycast
+
+### `raycast`
+
+```typescript
+function raycast(
+  ctx: PhysicsContext,
+  origin: { x: number; y: number; z: number },
+  direction: { x: number; y: number; z: number },
+  maxDistance: number,
+): RaycastHit | null
+```
+
+Casts a ray from `origin` in `direction` and returns the first Rapier collider hit within `maxDistance` metres, or `null` if nothing was hit. `direction` does not need to be normalized — the function normalises it internally. A zero-length direction vector returns `null` immediately.
+
+This is a pure function, not a system. Call it imperatively, for example inside a weapon system on fire input.
+
+<ParamField path="ctx" type="PhysicsContext" required>
+  The physics context for the active scene.
+</ParamField>
+
+<ParamField path="origin" type="{ x: number; y: number; z: number }" required>
+  World-space ray origin.
+</ParamField>
+
+<ParamField path="direction" type="{ x: number; y: number; z: number }" required>
+  Ray direction. Normalised internally; does not need to be a unit vector.
+</ParamField>
+
+<ParamField path="maxDistance" type="number" required>
+  Maximum ray length in metres.
+</ParamField>
+
+**Returns** `RaycastHit | null`
+
+<ResponseField name="colliderHandle" type="number">
+  Rapier collider handle of the first object hit. Use `getEntityByColliderHandle` to resolve to an ECS entity.
+</ResponseField>
+
+<ResponseField name="point" type="{ x: number; y: number; z: number }">
+  World-space point where the ray intersected the collider surface.
+</ResponseField>
+
+<ResponseField name="normal" type="{ x: number; y: number; z: number }">
+  Surface normal at the hit point.
+</ResponseField>
+
+<ResponseField name="distance" type="number">
+  Distance in metres from origin to hit point.
+</ResponseField>
+
+```typescript
+const hit = raycast(
+  physics,
+  { x: 0, y: 2, z: 0 },
+  { x: 0, y: 0, z: -1 },
+  100,
+);
+
+if (hit) {
+  const entity = getEntityByColliderHandle(physics, hit.colliderHandle);
+  console.log('hit entity', entity, 'at distance', hit.distance);
+}
+```
+
+---
+
+## Trigger volumes
+
+### `spawnTriggerVolume`
+
+```typescript
+function spawnTriggerVolume(
+  world: World,
+  physicsCtx: PhysicsContext,
+  options: SpawnTriggerVolumeOptions,
+): Entity
+```
+
+Creates a trigger volume entity with a world-space position and shape. The Rapier sensor collider is created lazily by `triggerVolumeSystem` on the next tick.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="physicsCtx" type="PhysicsContext" required>
+  The physics context.
+</ParamField>
+
+<ParamField path="options" type="SpawnTriggerVolumeOptions" required>
+  Trigger volume configuration.
+
+  <Expandable title="SpawnTriggerVolumeOptions">
+    <ResponseField name="position" type="{ x: number; y: number; z: number }" required>
+      World-space center of the trigger.
+    </ResponseField>
+    <ResponseField name="shape" type="'box' | 'sphere'" required>
+      Collider shape.
+    </ResponseField>
+    <ResponseField name="halfExtents" type="{ x: number; y: number; z: number }">
+      Half-extents for `'box'` triggers. Required when `shape` is `'box'`.
+    </ResponseField>
+    <ResponseField name="radius" type="number">
+      Radius for `'sphere'` triggers. Required when `shape` is `'sphere'`.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `Entity`.
+
+```typescript
+const trigger = spawnTriggerVolume(world, physics, {
+  position: { x: 0, y: 1, z: 0 },
+  shape: 'box',
+  halfExtents: { x: 2, y: 1, z: 2 },
+});
+```
+
+---
+
+### `isInsideTrigger`
+
+```typescript
+function isInsideTrigger(world: World, triggerEntity: Entity, testEntity: Entity): boolean
+```
+
+Returns `true` when `testEntity` is currently overlapping the trigger volume.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="triggerEntity" type="Entity" required>
+  The trigger volume entity.
+</ParamField>
+
+<ParamField path="testEntity" type="Entity" required>
+  The entity to test.
+</ParamField>
+
+**Returns** `boolean`.
+
+---
+
+### `getEntitiesInTrigger`
+
+```typescript
+function getEntitiesInTrigger(world: World, triggerEntity: Entity): Entity[]
+```
+
+Returns every entity currently inside the trigger volume as a plain array.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="triggerEntity" type="Entity" required>
+  The trigger volume entity.
+</ParamField>
+
+**Returns** `Entity[]`.
+
+---
+
+### `getEntityByColliderHandle`
+
+```typescript
+function getEntityByColliderHandle(ctx: PhysicsContext, colliderHandle: number): Entity | undefined
+```
+
+Resolves a Rapier collider handle back to the ECS entity that owns it. Works for both rigid-body colliders created by `physicsSystem` and sensor colliders created by `triggerVolumeSystem`.
+
+<ParamField path="ctx" type="PhysicsContext" required>
+  The physics context.
+</ParamField>
+
+<ParamField path="colliderHandle" type="number" required>
+  The Rapier collider handle (e.g. from `RaycastHit.colliderHandle`).
+</ParamField>
+
+**Returns** `Entity | undefined`.
+
+---
+
+## Components
+
+### `RigidBody`
+
+Describes how an entity participates in physics simulation.
+
+```typescript
+const RigidBody = defineComponent<{ type: 'fixed' | 'dynamic' | 'kinematic' }>(
+  'RigidBody',
+  () => ({ type: 'dynamic' }),
+)
+```
+
+<ResponseField name="type" type="'fixed' | 'dynamic' | 'kinematic'" required>
+  - `'fixed'` — never moves; for walls, floors, and level geometry.
+  - `'dynamic'` — driven by gravity and forces; transform synced back to ECS `Position`/`Rotation`.
+  - `'kinematic'` — moved by your code each frame; not driven by gravity. Use with `CharacterController`.
+</ResponseField>
+
+---
+
+### `BoxCollider`
+
+Axis-aligned box collider expressed as half-extents in metres. A half-extent of `0.5` on each axis produces a 1 m × 1 m × 1 m collision box. Add alongside `RigidBody`.
+
+```typescript
+const BoxCollider = defineComponent<{
+  hx: number;
+  hy: number;
+  hz: number;
+  restitution?: number;
+  friction?: number;
+}>('BoxCollider', () => ({ hx: 0.5, hy: 0.5, hz: 0.5 }))
+```
+
+<ResponseField name="hx" type="number">
+  Half-extent along the X axis in metres.
+</ResponseField>
+
+<ResponseField name="hy" type="number">
+  Half-extent along the Y axis in metres.
+</ResponseField>
+
+<ResponseField name="hz" type="number">
+  Half-extent along the Z axis in metres.
+</ResponseField>
+
+<ResponseField name="restitution" type="number">
+  Bounciness, `0`–`1`. Defaults to Rapier's built-in value when omitted.
+</ResponseField>
+
+<ResponseField name="friction" type="number">
+  Surface friction, `0`–`1`. Defaults to Rapier's built-in value when omitted.
+</ResponseField>
+
+---
+
+### `RapierBodyRef`
+
+Internal component written by `physicsSystem` to store the Rapier rigid body handle for an entity. Do not add or modify this component directly.
+
+```typescript
+const RapierBodyRef = defineComponent<{ handle: number }>(
+  'RapierBodyRef',
+  () => ({ handle: -1 }),
+)
+```
+
+---
+
+### `RapierColliderRef`
+
+Internal component written by `triggerVolumeSystem` to store the Rapier sensor collider handle for a trigger volume entity. Do not add or modify this component directly.
+
+```typescript
+const RapierColliderRef = defineComponent<{ handle: number }>(
+  'RapierColliderRef',
+  () => ({ handle: -1 }),
+)
+```
+
+---
+
+### `CharacterController`
+
+FPS-style character motor backed by Rapier's kinematic character controller. Add on a **kinematic** `RigidBody` entity that also has `BoxCollider`, `Position`, and `FPSCamera`.
+
+```typescript
+const CharacterController = defineComponent<{
+  speed: number;
+  jumpSpeed: number;
+  grounded: boolean;
+  _velocityY: number;
+}>('CharacterController', () => ({
+  speed: 5,
+  jumpSpeed: 6,
+  grounded: false,
+  _velocityY: 0,
+}))
+```
+
+<ResponseField name="speed" type="number" default="5">
+  Horizontal move speed in m/s.
+</ResponseField>
+
+<ResponseField name="jumpSpeed" type="number" default="6">
+  Upward velocity applied when jumping, in m/s.
+</ResponseField>
+
+<ResponseField name="grounded" type="boolean">
+  Whether the controller detected ground contact last physics solve. Overwritten each tick by `characterControllerSystem`.
+</ResponseField>
+
+<ResponseField name="_velocityY" type="number">
+  Internal vertical velocity in m/s used for gravity and jumps. Do not assign this manually.
+</ResponseField>
+
+---
+
+### `TriggerVolume`
+
+Sensor-backed trigger volume for proximity checks. Add alongside `Position`. `triggerVolumeSystem` creates and updates the Rapier sensor collider, then fills the `entities`, `entered`, and `exited` sets each tick. Read these sets in gameplay systems, but do not write to them directly.
+
+```typescript
+const TriggerVolume = defineComponent<{
+  shape: 'box' | 'sphere';
+  hx: number;
+  hy: number;
+  hz: number;
+  radius: number;
+  entities: Set<Entity>;
+  entered: Set<Entity>;
+  exited: Set<Entity>;
+}>('TriggerVolume', ...)
+```
+
+<ResponseField name="shape" type="'box' | 'sphere'">
+  Collider shape.
+</ResponseField>
+
+<ResponseField name="hx" type="number">
+  Half-extent along X for box triggers.
+</ResponseField>
+
+<ResponseField name="hy" type="number">
+  Half-extent along Y for box triggers.
+</ResponseField>
+
+<ResponseField name="hz" type="number">
+  Half-extent along Z for box triggers.
+</ResponseField>
+
+<ResponseField name="radius" type="number">
+  Radius for sphere triggers.
+</ResponseField>
+
+<ResponseField name="entities" type="Set<Entity>">
+  All entities currently overlapping this trigger. Updated each tick.
+</ResponseField>
+
+<ResponseField name="entered" type="Set<Entity>">
+  Entities that entered the trigger this tick. Cleared at the start of each tick.
+</ResponseField>
+
+<ResponseField name="exited" type="Set<Entity>">
+  Entities that exited the trigger this tick. Cleared at the start of each tick.
+</ResponseField>
+
+---
+
+## Quick start example
+
+```typescript
+import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+import { Position, Rotation } from '@arcane-engine/renderer';
+import {
+  BoxCollider,
+  createPhysicsContext,
+  initPhysics,
+  physicsSystem,
+  RigidBody,
+} from '@arcane-engine/physics';
+
+await initPhysics();
+
+const physics = createPhysicsContext();
+registerSystem(world, physicsSystem(physics));
+
+// Static ground
+const ground = createEntity(world);
+addComponent(world, ground, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, ground, Rotation);
+addComponent(world, ground, RigidBody, { type: 'fixed' });
+addComponent(world, ground, BoxCollider, { hx: 10, hy: 0.5, hz: 10 });
+
+// Dynamic cube that falls under gravity
+const cube = createEntity(world);
+addComponent(world, cube, Position, { x: 0, y: 5, z: 0 });
+addComponent(world, cube, Rotation);
+addComponent(world, cube, RigidBody, { type: 'dynamic' });
+addComponent(world, cube, BoxCollider, { hx: 0.5, hy: 0.5, hz: 0.5 });
+```

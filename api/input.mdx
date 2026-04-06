@@ -1,0 +1,312 @@
+---
+title: '@arcane-engine/input API'
+description: 'Complete API reference for the @arcane-engine/input package — keyboard, mouse, pointer lock, movement systems, and camera systems.'
+keywords: ['input', 'keyboard', 'mouse', 'pointer lock', 'movement', 'fps', 'camera']
+---
+
+The `@arcane-engine/input` package turns browser events into ECS data and provides ready-to-use movement and camera systems.
+
+## Installation
+
+```bash
+pnpm add @arcane-engine/input @arcane-engine/core @arcane-engine/renderer
+```
+
+---
+
+## Functions
+
+### `createInputManager`
+
+```typescript
+function createInputManager(world: World, canvas?: HTMLCanvasElement): InputManagerHandle
+```
+
+Creates a DOM-backed input manager and mirrors browser events into a shared `InputState` ECS entity. Attaches `keydown`, `keyup`, `mousemove`, `mousedown`, and `mouseup` listeners to `window`.
+
+If `canvas` is provided, clicking it requests pointer lock. Mouse `dx`/`dy` values then come from `MouseEvent.movementX/Y` regardless of cursor position. Press `Escape` to release pointer lock (handled automatically by the browser).
+
+<ParamField path="world" type="World" required>
+  The ECS world to create the input entity in.
+</ParamField>
+
+<ParamField path="canvas" type="HTMLCanvasElement">
+  Optional canvas element. When provided, clicking the canvas requests pointer lock. Required for FPS-style mouse look.
+</ParamField>
+
+**Returns** `InputManagerHandle`
+
+<ResponseField name="entity" type="Entity">
+  The ECS entity that holds the shared `InputState` component.
+</ResponseField>
+
+<ResponseField name="dispose" type="() => void">
+  Removes all DOM event listeners owned by this input manager.
+</ResponseField>
+
+```typescript
+import { createInputManager } from '@arcane-engine/input';
+
+// Simple setup — no pointer lock
+const handle = createInputManager(world);
+
+// FPS setup — with pointer lock
+const handle = createInputManager(world, ctx.renderer.domElement);
+```
+
+---
+
+### `movementSystem`
+
+```typescript
+function movementSystem(speed?: number): SystemFn
+```
+
+Returns a system that translates `Controllable` entities along world X/Z axes using WASD or arrow keys. Does not apply vertical movement.
+
+<ParamField path="speed" type="number" default="5">
+  Horizontal movement speed in metres per second.
+</ParamField>
+
+**Returns** `SystemFn` — register with `registerSystem(world, movementSystem(5))`.
+
+<Note>
+  This system moves on world axes. For camera-relative movement, use `fpsMovementSystem` instead.
+</Note>
+
+---
+
+### `cameraFollowSystem`
+
+```typescript
+function cameraFollowSystem(ctx: RendererContext, options?: CameraFollowOptions): SystemFn
+```
+
+Returns a system that orbits the renderer camera around the first `Controllable` entity using accumulated mouse movement.
+
+<ParamField path="ctx" type="RendererContext" required>
+  The renderer context whose camera will be driven.
+</ParamField>
+
+<ParamField path="options" type="CameraFollowOptions">
+  Optional tuning for the follow camera.
+
+  <Expandable title="CameraFollowOptions">
+    <ResponseField name="radius" type="number" default="10">
+      Distance from the followed entity in metres.
+    </ResponseField>
+    <ResponseField name="sensitivity" type="number" default="0.003">
+      Mouse look sensitivity in radians per pixel.
+    </ResponseField>
+    <ResponseField name="initialPitch" type="number" default="0.4">
+      Initial up/down angle in radians.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `SystemFn`.
+
+```typescript
+import { cameraFollowSystem } from '@arcane-engine/input';
+
+registerSystem(world, cameraFollowSystem(ctx, { radius: 8, sensitivity: 0.004 }));
+```
+
+---
+
+### `fpsMovementSystem`
+
+```typescript
+function fpsMovementSystem(speed?: number): SystemFn
+```
+
+Returns a first-person movement system. Unlike `movementSystem`, this system moves entities **relative to their look direction** (`FPSCamera.yaw`):
+
+- `W` / `ArrowUp` — move forward along yaw direction
+- `S` / `ArrowDown` — move backward
+- `D` / `ArrowRight` — strafe right
+- `A` / `ArrowLeft` — strafe left
+
+The entity must have `Controllable`, `Position`, and `FPSCamera`. Entities missing any of those are skipped. No vertical movement — gravity and jumping are handled by `@arcane-engine/physics`.
+
+<ParamField path="speed" type="number" default="5">
+  Horizontal movement speed in metres per second.
+</ParamField>
+
+**Returns** `SystemFn`.
+
+---
+
+### `fpsCameraSystem`
+
+```typescript
+function fpsCameraSystem(ctx: RendererContext, options?: FPSCameraOptions): SystemFn
+```
+
+Returns a first-person camera system. Each tick the system:
+
+1. Reads `InputState.mouse.dx/dy` and applies them to `FPSCamera.yaw/pitch`.
+2. Clamps pitch to ±85° to prevent over-rotation.
+3. Positions the renderer camera at `Position` plus `FPSCamera.height` eye offset.
+4. Applies yaw and pitch using Three.js `YXZ` Euler order (yaw around world Y first, then pitch around local X).
+5. Clears `mouse.dx/dy` so other systems do not double-consume them.
+
+Register this system **before** the render system and **after** `characterControllerSystem` when using physics.
+
+<ParamField path="ctx" type="RendererContext" required>
+  The renderer context whose camera will be driven.
+</ParamField>
+
+<ParamField path="options" type="FPSCameraOptions">
+  Optional sensitivity tuning.
+
+  <Expandable title="FPSCameraOptions">
+    <ResponseField name="sensitivity" type="number" default="0.002">
+      Mouse look sensitivity in radians per pixel.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `SystemFn`.
+
+```typescript
+import { fpsCameraSystem } from '@arcane-engine/input';
+
+registerSystem(world, fpsCameraSystem(ctx));
+registerSystem(world, fpsCameraSystem(ctx, { sensitivity: 0.003 }));
+```
+
+---
+
+## Components
+
+### `InputState`
+
+Singleton-style input snapshot written by `createInputManager`. Query one entity for this component to read the current frame's input.
+
+```typescript
+const InputState = defineComponent<{
+  keys: Set<string>;
+  mouse: { x: number; y: number; dx: number; dy: number };
+  mouseButtons: Set<number>;
+}>('InputState', ...)
+```
+
+<ResponseField name="keys" type="Set<string>">
+  Set of `KeyboardEvent.code` strings for currently held keys (e.g. `'KeyW'`, `'Space'`, `'ArrowUp'`).
+</ResponseField>
+
+<ResponseField name="mouse" type="object">
+  Current mouse state.
+
+  <Expandable title="mouse fields">
+    <ResponseField name="x" type="number">
+      Cursor X position in client coordinates (pixels).
+    </ResponseField>
+    <ResponseField name="y" type="number">
+      Cursor Y position in client coordinates (pixels).
+    </ResponseField>
+    <ResponseField name="dx" type="number">
+      Accumulated horizontal mouse movement since last frame. Cleared by `fpsCameraSystem` or `cameraFollowSystem` after consumption.
+    </ResponseField>
+    <ResponseField name="dy" type="number">
+      Accumulated vertical mouse movement since last frame. Cleared by `fpsCameraSystem` or `cameraFollowSystem` after consumption.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="mouseButtons" type="Set<number>">
+  Set of currently held mouse button indices. DOM button indices: `0` = left, `1` = middle, `2` = right.
+</ResponseField>
+
+---
+
+### `Controllable`
+
+Tag component. Marks an entity as responding to player input. Add this alongside `Position` to make an entity moveable by `movementSystem` or `fpsMovementSystem`.
+
+```typescript
+const Controllable = defineComponent('Controllable', () => ({}))
+```
+
+No fields.
+
+---
+
+### `FPSCamera`
+
+First-person camera state. Add alongside `Controllable` and `Position` to enable FPS look controls via `fpsCameraSystem` and direction-relative movement via `fpsMovementSystem`.
+
+```typescript
+const FPSCamera = defineComponent<{
+  yaw: number;
+  pitch: number;
+  height: number;
+}>('FPSCamera', () => ({ yaw: 0, pitch: 0, height: 1.6 }))
+```
+
+<ResponseField name="yaw" type="number">
+  Horizontal look angle in radians. Updated each tick by `fpsCameraSystem`.
+</ResponseField>
+
+<ResponseField name="pitch" type="number">
+  Vertical look angle in radians, clamped to ±85°. Updated each tick by `fpsCameraSystem`.
+</ResponseField>
+
+<ResponseField name="height" type="number" default="1.6">
+  Eye height offset above the entity's `Position` in metres.
+</ResponseField>
+
+---
+
+## Examples
+
+### Third-person follow camera
+
+```typescript
+import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+import {
+  cameraFollowSystem,
+  Controllable,
+  createInputManager,
+  movementSystem,
+} from '@arcane-engine/input';
+import { Position } from '@arcane-engine/renderer';
+
+createInputManager(world);
+
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, player, Controllable);
+
+registerSystem(world, movementSystem(5));
+registerSystem(world, cameraFollowSystem(ctx, { radius: 8 }));
+```
+
+### FPS camera with pointer lock
+
+```typescript
+import { addComponent, createEntity, registerSystem } from '@arcane-engine/core';
+import {
+  Controllable,
+  createInputManager,
+  FPSCamera,
+  fpsCameraSystem,
+  fpsMovementSystem,
+} from '@arcane-engine/input';
+import { Position } from '@arcane-engine/renderer';
+
+createInputManager(world, ctx.renderer.domElement);
+
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 0, y: 1.5, z: 0 });
+addComponent(world, player, Controllable);
+addComponent(world, player, FPSCamera, { yaw: 0, pitch: 0, height: 1.6 });
+
+registerSystem(world, fpsMovementSystem(6));
+registerSystem(world, fpsCameraSystem(ctx));
+```
+
+<Note>
+  When using physics-backed movement, replace `fpsMovementSystem` with `characterControllerSystem` from `@arcane-engine/physics`. Keep `fpsCameraSystem` registered after `characterControllerSystem`.
+</Note>

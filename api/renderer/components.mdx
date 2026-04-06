@@ -1,0 +1,204 @@
+---
+title: 'Transform components'
+description: 'ECS components for controlling the position, rotation, scale, and mesh reference of entities in the renderer package.'
+---
+
+Arcane Engine uses an Entity-Component-System (ECS) architecture. An *entity* is a plain number ID. A *component* is plain data attached to that entity. A *system* is a function that runs every frame and reads or writes component data.
+
+The renderer package ships five components. Four of them — `Position`, `Rotation`, `Scale`, and `MeshRef` — are consumed by `renderSystem` every frame to sync your ECS state into Three.js. The fifth, `Spin`, drives constant per-axis rotation.
+
+All components are created with `defineComponent()` from `@arcane-engine/core`.
+
+---
+
+## Position
+
+Controls the world-space position of an entity's mesh in metres.
+
+**Default:** `{ x: 0, y: 0, z: 0 }`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `x` | `number` | `0` | Position along the X axis. |
+| `y` | `number` | `0` | Position along the Y axis. |
+| `z` | `number` | `0` | Position along the Z axis. |
+
+`renderSystem` reads `Position` every frame and calls `mesh.position.set(x, y, z)` on the entity's linked `MeshRef.mesh`. An entity must have both `Position` and `MeshRef` for `renderSystem` to process it.
+
+```typescript
+import { createWorld, createEntity, addComponent } from '@arcane-engine/core';
+import { Position } from '@arcane-engine/renderer';
+
+const world = createWorld();
+const entity = createEntity(world);
+
+addComponent(world, entity, Position, { x: 0, y: 1, z: -3 });
+```
+
+---
+
+## Rotation
+
+Controls the orientation of an entity's mesh using Euler angles in radians (XYZ order).
+
+**Default:** `{ x: 0, y: 0, z: 0 }`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `x` | `number` | `0` | Rotation around the X axis in radians. |
+| `y` | `number` | `0` | Rotation around the Y axis in radians. |
+| `z` | `number` | `0` | Rotation around the Z axis in radians. |
+
+`renderSystem` reads `Rotation` each frame and calls `mesh.rotation.set(x, y, z)`. `Rotation` is optional — if an entity has `Position` and `MeshRef` but no `Rotation`, the mesh rotation is left unchanged.
+
+```typescript
+import { addComponent } from '@arcane-engine/core';
+import { Rotation } from '@arcane-engine/renderer';
+
+// Rotate 45° around the Y axis
+addComponent(world, entity, Rotation, { y: Math.PI / 4 });
+```
+
+---
+
+## Scale
+
+Controls the per-axis scale of an entity's mesh. A value of `1` means no scaling.
+
+**Default:** `{ x: 1, y: 1, z: 1 }`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `x` | `number` | `1` | Scale along the X axis. |
+| `y` | `number` | `1` | Scale along the Y axis. |
+| `z` | `number` | `1` | Scale along the Z axis. |
+
+`renderSystem` reads `Scale` each frame and calls `mesh.scale.set(x, y, z)`. Like `Rotation`, `Scale` is optional — missing it leaves the mesh scale unchanged.
+
+```typescript
+import { addComponent } from '@arcane-engine/core';
+import { Scale } from '@arcane-engine/renderer';
+
+// Double the size on all axes
+addComponent(world, entity, Scale, { x: 2, y: 2, z: 2 });
+
+// Stretch only along Y
+addComponent(world, entity, Scale, { x: 1, y: 3, z: 1 });
+```
+
+---
+
+## MeshRef
+
+Holds a reference to the Three.js `Object3D` (typically a `Mesh`) managed by the render system. `renderSystem` uses this reference to apply transforms from the other components.
+
+**Default:** `{ mesh: null }`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `mesh` | `THREE.Object3D \| null` | `null` | The Three.js object to synchronize with this entity's transform components. |
+
+An entity without `MeshRef`, or with `MeshRef.mesh` set to `null`, is ignored by `renderSystem`.
+
+You rarely set `MeshRef` directly — `spawnMesh()` creates a `THREE.Mesh` and attaches it for you. Set it manually when you need to attach a pre-existing Three.js object (such as a loaded GLTF model root) to an entity.
+
+```typescript
+import { createEntity, addComponent } from '@arcane-engine/core';
+import { Position, Rotation, Scale, MeshRef } from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const entity = createEntity(world);
+const mesh = new THREE.Mesh(
+  new THREE.SphereGeometry(0.5),
+  new THREE.MeshStandardMaterial({ color: 0xff4444 }),
+);
+
+ctx.scene.add(mesh);
+
+addComponent(world, entity, Position, { x: 2, y: 0, z: 0 });
+addComponent(world, entity, Rotation);
+addComponent(world, entity, Scale);
+addComponent(world, entity, MeshRef, { mesh });
+```
+
+---
+
+## Spin
+
+Drives constant per-axis rotation. Each frame, `renderSystem` does **not** process `Spin` directly — `Spin` is a descriptor consumed by a separate spin system (or your own system) that increments the `Rotation` component by `speed * dt` radians on the given axis each second.
+
+**Default:** `{ axis: 'y', speed: 1 }`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `axis` | `'x' \| 'y' \| 'z'` | `'y'` | The axis to rotate around. |
+| `speed` | `number` | `1` | Rotation speed in radians per second. |
+
+<Note>
+  `Spin` is a data component — it stores intent, not state. You need a system that reads `Spin` and writes to `Rotation` each frame. Arcane Engine provides this pattern in examples; implement a spin system in your scene if you need it.
+</Note>
+
+```typescript
+import { addComponent } from '@arcane-engine/core';
+import { Spin } from '@arcane-engine/renderer';
+
+// Spin around Y at one full rotation every ~6 seconds
+addComponent(world, entity, Spin, { axis: 'y', speed: 1 });
+
+// Fast spin around X
+addComponent(world, entity, Spin, { axis: 'x', speed: 4 });
+```
+
+Example spin system that applies `Spin` to `Rotation`:
+
+```typescript
+import { query, getComponent } from '@arcane-engine/core';
+import type { SystemFn, World } from '@arcane-engine/core';
+import { Spin, Rotation } from '@arcane-engine/renderer';
+
+export const spinSystem: SystemFn = (world: World, dt: number): void => {
+  for (const entity of query(world, [Spin, Rotation])) {
+    const spin = getComponent(world, entity, Spin)!;
+    const rot = getComponent(world, entity, Rotation)!;
+    rot[spin.axis] += spin.speed * dt;
+  }
+};
+```
+
+---
+
+## Using all transform components together
+
+```typescript
+import { createWorld, createEntity, addComponent, registerSystem } from '@arcane-engine/core';
+import {
+  createRenderer,
+  renderSystem,
+  Position,
+  Rotation,
+  Scale,
+  MeshRef,
+  Spin,
+} from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const world = createWorld();
+const ctx = createRenderer({ background: 0x111827 });
+
+// Build a mesh manually and attach it via components
+const entity = createEntity(world);
+const mesh = new THREE.Mesh(
+  new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshStandardMaterial({ color: 0x38bdf8 }),
+);
+ctx.scene.add(mesh);
+
+addComponent(world, entity, Position, { x: 0, y: 0.5, z: 0 });
+addComponent(world, entity, Rotation, { x: 0, y: 0, z: 0 });
+addComponent(world, entity, Scale, { x: 1, y: 1, z: 1 });
+addComponent(world, entity, MeshRef, { mesh });
+addComponent(world, entity, Spin, { axis: 'y', speed: 1.5 });
+
+// renderSystem syncs Position, Rotation, and Scale to the mesh each frame
+registerSystem(world, renderSystem(ctx));
+```

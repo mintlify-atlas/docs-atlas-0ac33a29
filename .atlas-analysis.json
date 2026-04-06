@@ -1,0 +1,150 @@
+{
+  "projectType": "framework",
+  "projectName": "Arcane Engine",
+  "projectDescription": "A lightweight TypeScript framework for building 3D browser games with an ECS architecture, Three.js rendering, physics, input, and multiplayer support.",
+  "theme": "aspen",
+  "primaryColor": "#6d28d9",
+  "lightColor": "#ede9fe",
+  "darkColor": "#2e1065",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "ecs-concepts"
+            ]
+          },
+          {
+            "group": "Core Packages",
+            "pages": [
+              "packages/core",
+              "packages/renderer",
+              "packages/input",
+              "packages/assets"
+            ]
+          },
+          {
+            "group": "Optional Packages",
+            "pages": [
+              "packages/physics",
+              "packages/gameplay",
+              "packages/server"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/first-person-shooter",
+              "guides/asset-loading",
+              "guides/multiplayer",
+              "guides/scene-management"
+            ]
+          },
+          {
+            "group": "Scaffolding & Templates",
+            "pages": [
+              "scaffolding/create-arcane",
+              "scaffolding/templates"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "@arcane-engine/core",
+            "pages": [
+              "api/core/world",
+              "api/core/entities-components",
+              "api/core/systems",
+              "api/core/scenes"
+            ]
+          },
+          {
+            "group": "@arcane-engine/renderer",
+            "pages": [
+              "api/renderer/create-renderer",
+              "api/renderer/components",
+              "api/renderer/helpers"
+            ]
+          },
+          {
+            "group": "Other Packages",
+            "pages": [
+              "api/input",
+              "api/assets",
+              "api/physics",
+              "api/gameplay",
+              "api/server"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Entity-Component-System (ECS) architecture for game logic",
+    "Three.js-powered 3D rendering with lighting helpers",
+    "Physics simulation via Rapier (rigid bodies, colliders, character controller)",
+    "Keyboard, mouse, and FPS camera input with pointer lock",
+    "Asset pipeline: textures, glTF/GLB models, animation playback, and scene preload",
+    "Gameplay primitives: health, damage, interaction system, game state",
+    "WebSocket relay for multiplayer browser demos",
+    "CLI scaffolder with starter and asset-ready templates"
+  ],
+  "publicApiSurface": [
+    "defineComponent(name, defaultFn)",
+    "createWorld()",
+    "createEntity(world)",
+    "destroyEntity(world, entity)",
+    "addComponent(world, entity, component, data?)",
+    "removeComponent(world, entity, component)",
+    "getComponent(world, entity, component)",
+    "hasComponent(world, entity, component)",
+    "query(world, [...Components])",
+    "registerSystem(world, system)",
+    "runSystems(world, dt)",
+    "createGameLoop(options)",
+    "createSceneManager(world, scenes)",
+    "createRenderer(options?)",
+    "spawnMesh(world, ctx, geometry, material, position?)",
+    "renderSystem(ctx)",
+    "addEnvironmentLighting(ctx, options?)",
+    "addDirectionalShadowLight(ctx, options?)",
+    "createInputManager(world, canvas?)",
+    "movementSystem(speed?)",
+    "fpsMovementSystem(speed?)",
+    "fpsCameraSystem(ctx, options?)",
+    "cameraFollowSystem(ctx, options?)",
+    "loadTexture(ctx, source, options?)",
+    "loadModel(cache, source)",
+    "preloadSceneAssets(ctx, manifest, options?)",
+    "spawnModel(world, ctx, modelAsset, options?)",
+    "spawnModelInstances(world, ctx, modelAsset, instances)",
+    "animationSystem()",
+    "playAnimation(world, entity, clipName, options?)",
+    "stopAnimation(world, entity, options?)",
+    "initPhysics()",
+    "createPhysicsContext(options?)",
+    "physicsSystem(ctx)",
+    "characterControllerSystem(ctx)",
+    "raycast(ctx, origin, direction, maxDistance)",
+    "triggerVolumeSystem(ctx)",
+    "spawnTriggerVolume(world, physicsCtx, options)",
+    "healthSystem",
+    "gameStateSystem",
+    "interactionSystem",
+    "dealDamage(world, target, amount, source?)",
+    "makeInteractable(world, entity, options)",
+    "respawn(world, entity, spawnId?)",
+    "getGameState(world)",
+    "getPlayer(world)",
+    "startRelayServer(options)"
+  ]
+}

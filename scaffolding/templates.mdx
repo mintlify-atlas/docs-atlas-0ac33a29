@@ -1,0 +1,256 @@
+---
+title: 'Project templates'
+description: 'Overview of the available Arcane Engine project templates and when to choose each one.'
+keywords: ['template', 'starter', 'asset-ready', 'hello-cube', 'scaffold', 'project']
+---
+
+Arcane Engine gives you three starting points. Two are templates you scaffold with `create-arcane`; one is a full teaching example you copy from directly.
+
+## Choosing a starting point
+
+| Goal | Starting point |
+|---|---|
+| Learn ECS basics, smallest possible app | `starter` |
+| Ship a scene with textures, models, and animation | `asset-ready` |
+| FPS movement, physics, multiplayer, touch controls | `hello-cube` |
+
+---
+
+## starter
+
+The `starter` template is the smallest readable Arcane Engine app. It has no imported assets — only the core ECS loop, a renderer, and two scenes wired together.
+
+```sh
+npx @arcane-engine/create-arcane my-game
+```
+
+<Tabs>
+  <Tab title="What's included">
+    - `game.config.ts` — renderer options and the initial scene name
+    - `scenes/title.ts` — a simple title screen scene
+    - `scenes/gameplay.ts` — a controllable cube scene with a ground plane
+    - `src/runtime/` — scene loading, transitions, and preload helpers
+    - `src/spinSystem.ts` — a minimal example custom system
+
+    Controls: `Enter` to start, `WASD` or arrows to move, `Escape` to return to the title.
+  </Tab>
+  <Tab title="Directory structure">
+    ```
+    my-game/
+    ├── game.config.ts
+    ├── index.html
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    ├── vitest.config.ts
+    ├── scenes/
+    │   ├── gameplay.ts
+    │   └── title.ts
+    └── src/
+        ├── main.ts
+        ├── spinSystem.ts
+        └── runtime/
+            ├── gameConfig.ts
+            ├── gameContext.ts
+            ├── scenePreload.ts
+            ├── sceneRegistry.ts
+            └── sceneTransitions.ts
+    ```
+  </Tab>
+  <Tab title="Gameplay scene (excerpt)">
+    ```ts
+    import { addComponent, registerSystem } from '@arcane-engine/core';
+    import type { World } from '@arcane-engine/core';
+    import { cameraFollowSystem, Controllable, createInputManager, movementSystem } from '@arcane-engine/input';
+    import { addDirectionalShadowLight, addEnvironmentLighting, renderSystem, spawnMesh } from '@arcane-engine/renderer';
+    import * as THREE from 'three';
+    import { getGameContext } from '../src/runtime/gameContext.js';
+
+    export function setup(world: World): void {
+      const { ctx } = getGameContext();
+
+      const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const material = new THREE.MeshStandardMaterial({ color: 0xf97316 });
+      const cubeEntity = spawnMesh(world, ctx, geometry, material, { x: 0, y: 0.5, z: 0 });
+      addComponent(world, cubeEntity, Controllable);
+
+      registerSystem(world, movementSystem(5));
+      registerSystem(world, cameraFollowSystem(ctx, { radius: 8 }));
+      registerSystem(world, renderSystem(ctx));
+    }
+    ```
+  </Tab>
+</Tabs>
+
+**When to choose `starter`:** you are learning how ECS, scenes, and systems fit together and want to read every line without asset loading in the way.
+
+---
+
+## asset-ready
+
+The `asset-ready` template has the same shape as `starter` — same runtime helpers, same two-scene structure — but the gameplay scene is pre-wired for textures, imported models, animation, and the scene preload flow.
+
+```sh
+npx @arcane-engine/create-arcane my-game --template asset-ready
+```
+
+<Tabs>
+  <Tab title="What's additionally included">
+    - `src/assets/` — example SVG textures (`gameplay-floor.svg`, `gameplay-wall.svg`) and 3D models (`arcane-crystal.glb`, `arcane-beacon.gltf`) you can replace with your own
+    - `scenes/gameplay.ts` — declares a `SceneAssetManifest`, exports an async `preload()` that runs before `setup()`, spawns textured walls and floor, places imported crystal props, and plays a proximity-triggered animation on the beacon model
+    - `src/runtime/` — same helpers as `starter` plus a preload progress overlay
+  </Tab>
+  <Tab title="Directory structure">
+    ```
+    my-game/
+    ├── game.config.ts
+    ├── index.html
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    ├── vitest.config.ts
+    ├── scenes/
+    │   ├── gameplay.ts
+    │   └── title.ts
+    └── src/
+        ├── main.ts
+        ├── spinSystem.ts
+        ├── assets/
+        │   ├── arcane-beacon.gltf
+        │   ├── arcane-crystal.glb
+        │   ├── gameplay-floor.svg
+        │   └── gameplay-wall.svg
+        └── runtime/
+            ├── gameConfig.ts
+            ├── gameContext.ts
+            ├── scenePreload.ts
+            ├── sceneRegistry.ts
+            └── sceneTransitions.ts
+    ```
+  </Tab>
+  <Tab title="Preload flow">
+    The asset-ready gameplay scene declares a manifest and preloads it before `setup()` runs:
+
+    ```ts
+    import { preloadSceneAssets, type SceneAssetManifest } from '@arcane-engine/assets';
+
+    const GAMEPLAY_SCENE_ASSET_MANIFEST = {
+      textures: {
+        floor: { source: floorTextureUrl, options: { repeat: { x: 10, y: 10 }, colorSpace: 'srgb' } },
+        wall:  { source: wallTextureUrl,  options: { repeat: { x: 6,  y: 2  }, colorSpace: 'srgb' } },
+      },
+      models: {
+        crystal: { source: crystalModelUrl },
+        beacon:  { source: animatedBeaconModelUrl },
+      },
+    } satisfies SceneAssetManifest;
+
+    export async function preload(preloadContext = {}): Promise<void> {
+      const { ctx } = getGameContext();
+      gameplaySceneAssets = await preloadSceneAssets(ctx, GAMEPLAY_SCENE_ASSET_MANIFEST, {
+        onProgress(progress) {
+          preloadContext.reportProgress?.({ loaded: progress.loaded, total: progress.total });
+        },
+      });
+    }
+
+    export function setup(world: World): void {
+      // assets are guaranteed to be ready here
+      const assets = gameplaySceneAssets!;
+      // ...
+    }
+    ```
+
+    The four steps of the asset flow are:
+
+    1. Declare a `SceneAssetManifest` with your textures and models.
+    2. Call `preloadSceneAssets()` inside the async `preload()` export.
+    3. Use the loaded `assets` bundle synchronously inside `setup(world)`.
+    4. Call `disposeAssetCache(assets.cache)` inside `teardown()` to free GPU memory.
+  </Tab>
+</Tabs>
+
+**When to choose `asset-ready`:** you already know the ECS basics and want a clean scene that loads textures, places imported models, and plays animations from day one.
+
+<Note>
+  To swap in your own assets, replace the files in `src/assets/`, update the manifest keys and source URLs in `scenes/gameplay.ts`, and adjust the positions passed to `spawnModelInstances()` or `spawnModel()`. Keep `preload()` async and `setup(world)` synchronous.
+</Note>
+
+---
+
+## hello-cube (copy source, not a template)
+
+`examples/hello-cube` is the main Arcane Engine teaching example. It is not scaffolded by `create-arcane` — you run it from the monorepo or copy specific files into your own project.
+
+```sh
+# run from the monorepo root
+pnpm --filter hello-cube dev
+```
+
+### What it shows
+
+- Scene switching between title, gameplay, physics, FPS, and multiplayer scenes
+- Renderer setup and lighting helpers
+- Texture and model loading
+- Imported model animation
+- Optional `preload()` before synchronous `setup(world)`
+- Physics-backed rooms with Rapier
+- First-person movement and pointer lock
+- A small multiplayer relay flow with WebSockets
+- Touch controls for phones and tablets
+
+### Best files to read or copy
+
+| File | What it teaches |
+|---|---|
+| `scenes/title.ts` | Scene switching and title screen setup |
+| `scenes/gameplay.ts` | Full textured scene with models and animation |
+| `src/fpsSceneRuntime.ts` | Shared FPS scene shell (copy this) |
+| `src/fpsPlayerSetup.ts` | Local player rig and game-state setup (copy this) |
+| `src/networkSyncSystem.ts` | Simple WebSocket relay sync logic |
+| `src/mobileControls.ts` | Touch overlay for phones and tablets |
+
+<Tip>
+  These files stay example-local on purpose so the framework API stays small. Copy what you need into your own project rather than importing from the example.
+</Tip>
+
+**When to use `hello-cube` as a starting point:** you need FPS movement, physics, multiplayer relay, or touch controls. Scaffold a new project with `create-arcane` first, then copy the specific helpers you need from `examples/hello-cube/src/`.
+
+---
+
+## Decision table
+
+<CardGroup cols={2}>
+  <Card title="Learn ECS basics" icon="book-open">
+    Use the **starter** template.
+
+    ```sh
+    npx @arcane-engine/create-arcane my-game
+    ```
+
+    Smallest possible app. Every line teaches one concept.
+  </Card>
+  <Card title="Ship a pretty 3D scene" icon="image">
+    Use the **asset-ready** template.
+
+    ```sh
+    npx @arcane-engine/create-arcane my-game --template asset-ready
+    ```
+
+    Textures, models, and animation wired up from the start.
+  </Card>
+  <Card title="Build an FPS or multiplayer game" icon="crosshairs">
+    Start from **hello-cube**.
+
+    ```sh
+    pnpm --filter hello-cube dev
+    ```
+
+    Copy `fpsSceneRuntime.ts`, `fpsPlayerSetup.ts`, and `networkSyncSystem.ts` into your project.
+  </Card>
+  <Card title="Not sure yet" icon="circle-question">
+    Use the **starter** template and switch later.
+
+    You can always copy asset-ready patterns or hello-cube helpers into a starter project once you know what you need.
+  </Card>
+</CardGroup>

@@ -1,0 +1,561 @@
+---
+title: '@arcane-engine/assets API'
+description: 'Complete API reference for the @arcane-engine/assets package — texture loading, glTF/GLB model loading, animation playback, and scene preloading.'
+keywords: ['assets', 'textures', 'models', 'gltf', 'glb', 'animation', 'preload', 'cache']
+---
+
+The `@arcane-engine/assets` package handles textures, glTF/GLB models, repeated model spawning, animation playback, and scene preloading. Load once, reuse many times, dispose when the scene ends.
+
+## Installation
+
+```bash
+pnpm add @arcane-engine/assets @arcane-engine/core @arcane-engine/renderer three
+```
+
+---
+
+## Cache
+
+### `createTextureCache`
+
+```typescript
+function createTextureCache(): AssetCache
+```
+
+Creates a cache for texture source reuse and model source reuse. Keep one cache per scene or loading phase, then dispose it during teardown.
+
+**Returns** `AssetCache` — an opaque handle. Pass it to `loadTexture`, `loadModel`, or `preloadSceneAssets`.
+
+```typescript
+import { createTextureCache } from '@arcane-engine/assets';
+
+const cache = createTextureCache();
+```
+
+---
+
+### `disposeAssetCache`
+
+```typescript
+function disposeAssetCache(cache: AssetCache): void
+```
+
+Disposes every tracked texture and loaded-model resource owned by a cache. Call during scene teardown after materials, meshes, and spawned models that reference cached assets have been removed from the scene.
+
+<ParamField path="cache" type="AssetCache" required>
+  The cache to dispose. Calling this more than once is a no-op.
+</ParamField>
+
+```typescript
+// During scene teardown:
+disposeAssetCache(assets.cache);
+```
+
+---
+
+## Textures
+
+### `loadTexture`
+
+```typescript
+async function loadTexture(
+  ctx: TextureLoadContext,
+  source: TextureSource,
+  options?: TextureLoadOptions,
+): Promise<THREE.Texture>
+```
+
+Loads a texture with explicit wrapping, filtering, color-space, and optional cache reuse. To use caching, spread the cache into the renderer context.
+
+<ParamField path="ctx" type="TextureLoadContext" required>
+  Renderer context, optionally extended with `assetCache` for deduplication.
+
+  ```typescript
+  // With cache:
+  const textureCtx = { ...ctx, assetCache: cache };
+  ```
+</ParamField>
+
+<ParamField path="source" type="string | URL" required>
+  Texture URL or Vite-imported asset string.
+</ParamField>
+
+<ParamField path="options" type="TextureLoadOptions">
+  Optional load settings.
+
+  <Expandable title="TextureLoadOptions">
+    <ResponseField name="repeat" type="{ x?: number; y?: number }">
+      UV repeat amount. Omitted axes default to `1`. When provided, `wrapX`/`wrapY` default to `'repeat'`.
+    </ResponseField>
+    <ResponseField name="wrapX" type="'repeat' | 'clamp'">
+      X-axis wrap mode. Defaults to `'repeat'` when `repeat` is provided, otherwise `'clamp'`.
+    </ResponseField>
+    <ResponseField name="wrapY" type="'repeat' | 'clamp'">
+      Y-axis wrap mode. Defaults to `'repeat'` when `repeat` is provided, otherwise `'clamp'`.
+    </ResponseField>
+    <ResponseField name="minFilter" type="'linear' | 'nearest' | 'linear-mipmap-linear' | 'linear-mipmap-nearest' | 'nearest-mipmap-linear' | 'nearest-mipmap-nearest'">
+      Minification filter. Defaults to Three.js's texture default.
+    </ResponseField>
+    <ResponseField name="magFilter" type="'linear' | 'nearest'">
+      Magnification filter. Defaults to Three.js's texture default.
+    </ResponseField>
+    <ResponseField name="colorSpace" type="'auto' | 'srgb' | 'none'" default="'auto'">
+      Texture color space. Use `'srgb'` for color/albedo maps. Use `'none'` for data textures (normal, roughness, metalness). `'auto'` follows `ctx.renderer.outputColorSpace`.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `Promise<THREE.Texture>`.
+
+```typescript
+const cache = createTextureCache();
+const floor = await loadTexture({ ...ctx, assetCache: cache }, floorTextureUrl, {
+  repeat: { x: 8, y: 8 },
+  colorSpace: 'srgb',
+});
+```
+
+---
+
+## Models
+
+### `loadModel`
+
+```typescript
+async function loadModel(cache: AssetCache, source: ModelSource): Promise<ModelAsset>
+```
+
+Loads a glTF or GLB model through the shared asset cache. The returned `ModelAsset` is an opaque handle. Load once, then pass to `spawnModel` as many times as needed. Each spawn clones the cached source rather than reloading the file.
+
+Supported formats: `.gltf` and `.glb`.
+
+<ParamField path="cache" type="AssetCache" required>
+  The asset cache to load into.
+</ParamField>
+
+<ParamField path="source" type="string | URL" required>
+  Model URL or Vite-imported `.gltf`/`.glb` asset string.
+</ParamField>
+
+**Returns** `Promise<ModelAsset>`.
+
+---
+
+### `spawnModel`
+
+```typescript
+function spawnModel(
+  world: World,
+  ctx: RendererContext,
+  modelAsset: ModelAsset,
+  options?: SpawnModelOptions,
+): Entity
+```
+
+Clones a loaded model into the scene, attaches the standard ECS transform components (`Position`, `Rotation`, `Scale`, `MeshRef`), and returns the new entity ID. If the source model has animation clips, `AnimationPlayer` is also attached automatically.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="ctx" type="RendererContext" required>
+  The renderer context. The spawned root mesh is added to `ctx.scene`.
+</ParamField>
+
+<ParamField path="modelAsset" type="ModelAsset" required>
+  A loaded model asset from `loadModel` or `preloadSceneAssets`.
+</ParamField>
+
+<ParamField path="options" type="SpawnModelOptions">
+  Optional placement options.
+
+  <Expandable title="SpawnModelOptions">
+    <ResponseField name="position" type="Partial<{ x: number; y: number; z: number }>">
+      World-space position for the spawned model root. Missing axes default to `0`.
+    </ResponseField>
+    <ResponseField name="rotation" type="Partial<{ x: number; y: number; z: number }>">
+      Euler rotation in radians. Missing axes default to `0`.
+    </ResponseField>
+    <ResponseField name="scale" type="number | Partial<{ x: number; y: number; z: number }>">
+      Root scale. Pass a number for uniform scale or an `{ x, y, z }` object for non-uniform. Missing axes default to `1`.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `Entity`.
+
+```typescript
+const beacon = spawnModel(world, ctx, assets.models.beacon, {
+  position: { x: 0, y: 1.1, z: -5 },
+  scale: 1.5,
+});
+```
+
+---
+
+### `spawnModelInstances`
+
+```typescript
+function spawnModelInstances(
+  world: World,
+  ctx: RendererContext,
+  modelAsset: ModelAsset,
+  instances: readonly SpawnModelOptions[],
+): Entity[]
+```
+
+Spawns one loaded model source at multiple positions in a single call. Each entry in `instances` uses the same `SpawnModelOptions` shape as `spawnModel`.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="ctx" type="RendererContext" required>
+  The renderer context.
+</ParamField>
+
+<ParamField path="modelAsset" type="ModelAsset" required>
+  A loaded model asset.
+</ParamField>
+
+<ParamField path="instances" type="readonly SpawnModelOptions[]" required>
+  Array of placement descriptors. Each entry accepts `position`, `rotation`, and `scale`.
+</ParamField>
+
+**Returns** `Entity[]` — one entity per instance, in the same order as `instances`.
+
+```typescript
+spawnModelInstances(world, ctx, assets.models.crystal, [
+  { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+  { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+]);
+```
+
+---
+
+### `getModelAnimationClipNames`
+
+```typescript
+function getModelAnimationClipNames(modelAsset: ModelAsset): string[]
+```
+
+Returns the normalized animation clip names available on a loaded model asset. Use this to discover clip names before calling `playAnimation`.
+
+<ParamField path="modelAsset" type="ModelAsset" required>
+  A loaded model asset.
+</ParamField>
+
+**Returns** `string[]`.
+
+```typescript
+const clips = getModelAnimationClipNames(assets.models.character);
+// e.g. ['Idle', 'Walk', 'Run']
+```
+
+---
+
+## Preloading
+
+### `preloadSceneAssets`
+
+```typescript
+async function preloadSceneAssets<TManifest extends SceneAssetManifest>(
+  ctx: RendererContext,
+  manifest: TManifest,
+  options?: PreloadSceneAssetsOptions,
+): Promise<SceneAssetBundle<TManifest>>
+```
+
+Loads a named scene asset manifest through one shared cache. All textures and models load in parallel. Returns a strongly-typed bundle where `assets.textures.myKey` and `assets.models.myKey` match the manifest's declared keys.
+
+<ParamField path="ctx" type="RendererContext" required>
+  The renderer context.
+</ParamField>
+
+<ParamField path="manifest" type="SceneAssetManifest" required>
+  Declares the named textures and models to load.
+
+  <Expandable title="SceneAssetManifest shape">
+    <ResponseField name="textures" type="Record<string, SceneTextureAssetDefinition>">
+      Named texture assets.
+
+      <Expandable title="SceneTextureAssetDefinition">
+        <ResponseField name="source" type="string | URL" required>
+          Texture URL or Vite-imported asset source.
+        </ResponseField>
+        <ResponseField name="options" type="TextureLoadOptions">
+          Optional texture load settings (same as `loadTexture` options).
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="models" type="Record<string, SceneModelAssetDefinition>">
+      Named model assets.
+
+      <Expandable title="SceneModelAssetDefinition">
+        <ResponseField name="source" type="string | URL" required>
+          Model URL or Vite-imported `.gltf`/`.glb` asset source.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="options" type="PreloadSceneAssetsOptions">
+  Optional load settings.
+
+  <Expandable title="PreloadSceneAssetsOptions">
+    <ResponseField name="cache" type="AssetCache">
+      Existing cache to reuse. If omitted, `preloadSceneAssets` creates one and returns it in the bundle.
+    </ResponseField>
+    <ResponseField name="onProgress" type="(progress: SceneAssetLoadProgress) => void">
+      Called after each individual asset completes.
+
+      <Expandable title="SceneAssetLoadProgress">
+        <ResponseField name="loaded" type="number">
+          Number of completed asset loads so far.
+        </ResponseField>
+        <ResponseField name="total" type="number">
+          Total number of assets in the manifest.
+        </ResponseField>
+        <ResponseField name="assetName" type="string">
+          Name of the asset that just completed, matching the manifest key.
+        </ResponseField>
+        <ResponseField name="assetKind" type="'texture' | 'model'">
+          Type of the asset that just completed.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `Promise<SceneAssetBundle<TManifest>>`
+
+<ResponseField name="cache" type="AssetCache">
+  The cache that owns the loaded assets. Pass to `disposeAssetCache` during scene teardown.
+</ResponseField>
+
+<ResponseField name="textures" type="object">
+  Named loaded textures keyed by manifest name.
+</ResponseField>
+
+<ResponseField name="models" type="object">
+  Named loaded model assets keyed by manifest name.
+</ResponseField>
+
+```typescript
+const manifest = {
+  textures: {
+    floor: {
+      source: floorTextureUrl,
+      options: { repeat: { x: 8, y: 8 }, colorSpace: 'srgb' },
+    },
+  },
+  models: {
+    crystal: { source: crystalModelUrl },
+    beacon: { source: beaconModelUrl },
+  },
+} as const;
+
+const assets = await preloadSceneAssets(ctx, manifest, {
+  onProgress({ loaded, total, assetName }) {
+    console.log(`${loaded}/${total} — ${assetName}`);
+  },
+});
+
+// assets.textures.floor  → THREE.Texture
+// assets.models.crystal  → ModelAsset
+```
+
+---
+
+## Animation
+
+### `AnimationPlayer` component
+
+Runtime animation state attached to spawned model entities. `spawnModel` attaches this automatically when the loaded model includes animation clips.
+
+```typescript
+const AnimationPlayer = defineComponent<AnimationPlayerState>('AnimationPlayer', ...)
+```
+
+<ResponseField name="root" type="THREE.Object3D | null">
+  The cloned model root driven by the mixer.
+</ResponseField>
+
+<ResponseField name="mixer" type="THREE.AnimationMixer | null">
+  Three.js mixer that advances imported clips every tick.
+</ResponseField>
+
+<ResponseField name="clipNames" type="string[]">
+  Available clip names for this spawned model instance.
+</ResponseField>
+
+<ResponseField name="actions" type="Record<string, THREE.AnimationAction>">
+  Named actions created from the imported clips.
+</ResponseField>
+
+<ResponseField name="currentClip" type="string | null">
+  The clip that is considered active right now.
+</ResponseField>
+
+<ResponseField name="pendingStopDurations" type="Record<string, number>">
+  Internal fade-out timers for clips scheduled to stop. Do not write to this directly.
+</ResponseField>
+
+---
+
+### `animationSystem`
+
+```typescript
+function animationSystem(): SystemFn
+```
+
+Returns a system that advances every active imported-model mixer by `dt` each tick. Register this before the render system.
+
+**Returns** `SystemFn`.
+
+```typescript
+registerSystem(world, animationSystem());
+```
+
+---
+
+### `playAnimation`
+
+```typescript
+function playAnimation(
+  world: World,
+  entity: Entity,
+  clipName: string,
+  options?: PlayAnimationOptions,
+): THREE.AnimationAction
+```
+
+Plays a named clip on a spawned model entity. If another clip is active, uses a cross-fade if `fadeDuration` is set.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  An entity with an `AnimationPlayer` component (i.e. spawned via `spawnModel`).
+</ParamField>
+
+<ParamField path="clipName" type="string" required>
+  Name of the clip to play. Must match a name from `getModelAnimationClipNames`.
+</ParamField>
+
+<ParamField path="options" type="PlayAnimationOptions">
+  Optional playback settings.
+
+  <Expandable title="PlayAnimationOptions">
+    <ResponseField name="loop" type="'repeat' | 'once' | 'ping-pong'" default="'repeat'">
+      Loop behavior for the clip.
+    </ResponseField>
+    <ResponseField name="repetitions" type="number">
+      Optional loop count. Defaults to `Infinity` for looping clips and `1` for `'once'`.
+    </ResponseField>
+    <ResponseField name="fadeDuration" type="number" default="0">
+      Fade duration in seconds when switching from the current clip.
+    </ResponseField>
+    <ResponseField name="timeScale" type="number" default="1">
+      Playback speed multiplier.
+    </ResponseField>
+    <ResponseField name="restart" type="boolean" default="false">
+      Restart the clip from the beginning if it is already active.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `THREE.AnimationAction`.
+
+```typescript
+playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+playAnimation(world, character, 'Walk', { fadeDuration: 0.2 });
+```
+
+---
+
+### `stopAnimation`
+
+```typescript
+function stopAnimation(
+  world: World,
+  entity: Entity,
+  options?: StopAnimationOptions,
+): void
+```
+
+Stops the current clip on a spawned model entity.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  An entity with an `AnimationPlayer` component.
+</ParamField>
+
+<ParamField path="options" type="StopAnimationOptions">
+  Optional stop settings.
+
+  <Expandable title="StopAnimationOptions">
+    <ResponseField name="fadeDuration" type="number" default="0">
+      Fade-out duration in seconds before the clip is fully stopped.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+---
+
+## Complete example
+
+```typescript
+import {
+  animationSystem,
+  disposeAssetCache,
+  playAnimation,
+  preloadSceneAssets,
+  spawnModel,
+  spawnModelInstances,
+} from '@arcane-engine/assets';
+import { registerSystem } from '@arcane-engine/core';
+import floorTextureUrl from './assets/floor.png';
+import crystalModelUrl from './assets/crystal.glb?url';
+import beaconModelUrl from './assets/beacon.gltf?url';
+
+const manifest = {
+  textures: {
+    floor: {
+      source: floorTextureUrl,
+      options: { repeat: { x: 8, y: 8 }, colorSpace: 'srgb' },
+    },
+  },
+  models: {
+    crystal: { source: crystalModelUrl },
+    beacon: { source: beaconModelUrl },
+  },
+} as const;
+
+const assets = await preloadSceneAssets(ctx, manifest, {
+  onProgress({ loaded, total }) {
+    console.log(`${loaded}/${total}`);
+  },
+});
+
+spawnModelInstances(world, ctx, assets.models.crystal, [
+  { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+  { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+]);
+
+const beacon = spawnModel(world, ctx, assets.models.beacon, {
+  position: { x: 0, y: 1.1, z: -5 },
+  scale: 1.5,
+});
+
+registerSystem(world, animationSystem());
+playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+
+// During scene teardown:
+disposeAssetCache(assets.cache);
+```

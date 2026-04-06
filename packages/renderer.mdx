@@ -1,0 +1,288 @@
+---
+title: '@arcane-engine/renderer'
+description: 'Thin Three.js helpers for Arcane Engine. Covers renderer setup, transform components, mesh spawning, and lighting.'
+keywords: ['three.js', 'renderer', 'webgl', 'lighting', 'transform', 'mesh', 'arcane engine']
+---
+
+`@arcane-engine/renderer` is a thin bridge between the Arcane Engine ECS and Three.js. It gives you scene/camera/renderer setup, ECS transform components, a system to sync those transforms into Three.js every frame, and lighting helpers to make scenes look good quickly.
+
+<Note>
+This package handles rendering and transforms only. For textures and models, use [`@arcane-engine/assets`](/packages/assets).
+</Note>
+
+## Install
+
+```bash
+pnpm add @arcane-engine/renderer @arcane-engine/core three
+```
+
+## Quick start
+
+```typescript
+import { createWorld, registerSystem } from '@arcane-engine/core';
+import {
+  createRenderer,
+  renderSystem,
+  spawnMesh,
+} from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const world = createWorld();
+const ctx = createRenderer({
+  background: 0x020617,
+  maxPixelRatio: 2,
+  shadowMap: true,
+});
+
+const geometry = new THREE.BoxGeometry(1, 1, 1);
+const material = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+
+spawnMesh(world, ctx, geometry, material, { x: 0, y: 0, z: 0 });
+registerSystem(world, renderSystem(ctx));
+```
+
+## Exports
+
+### Components
+
+| Export | Description |
+|--------|-------------|
+| `Position` | World-space position in metres — `{ x, y, z }` |
+| `Rotation` | Euler rotation in radians (XYZ order) — `{ x, y, z }` |
+| `Scale` | Per-axis scale — `{ x, y, z }`, defaults to `1` |
+| `MeshRef` | Reference to the Three.js `Object3D` managed by `renderSystem` |
+| `Spin` | Auto-rotation descriptor — `{ axis: string, speed: number }` |
+
+### Types
+
+| Export | Description |
+|--------|-------------|
+| `RendererContext` | `{ scene, camera, renderer }` returned by `createRenderer` |
+| `RendererOptions` | Options accepted by `createRenderer` |
+| `RendererShadowMapOptions` | Shadow map settings |
+| `SceneBackground` | Valid scene background types |
+| `Vector3Like` | `{ x: number; y: number; z: number }` |
+| `EnvironmentLightingOptions` | Options for `addEnvironmentLighting` |
+| `DirectionalShadowLightOptions` | Options for `addDirectionalShadowLight` |
+| `DirectionalShadowLightRig` | Return type of `addDirectionalShadowLight` |
+
+### Functions
+
+| Export | Description |
+|--------|-------------|
+| `createRenderer(options?)` | Create a Three.js scene, camera, and WebGL renderer |
+| `addEnvironmentLighting(ctx, options?)` | Add ambient and hemisphere lights |
+| `addDirectionalShadowLight(ctx, options?)` | Add a directional shadow light |
+| `renderSystem(ctx)` | Returns a `SystemFn` that syncs ECS transforms and renders |
+| `spawnMesh(world, ctx, geometry, material, position?)` | Create an entity with all transform components and add its mesh to the scene |
+
+---
+
+## `createRenderer()`
+
+`createRenderer` accepts three call signatures:
+
+```typescript
+// 1. No options — creates a full-window canvas and appends it to document.body
+const ctx = createRenderer();
+
+// 2. Existing canvas element
+const ctx = createRenderer(canvas);
+
+// 3. Options object
+const ctx = createRenderer({
+  background: 0x020617,
+  shadowMap: true,
+  maxPixelRatio: 2,
+});
+```
+
+It returns a `RendererContext`:
+
+```typescript
+interface RendererContext {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+}
+```
+
+The camera starts at `z = 5` and uses a 75° field of view. The renderer automatically handles window resize — aspect ratio and draw buffer stay in sync.
+
+### Options reference
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `canvas` | `HTMLCanvasElement` | — | Render into an existing canvas instead of creating one |
+| `clearColor` | `ColorRepresentation` | — | Clear color when the scene has no background |
+| `background` | `SceneBackground` | — | Flat color or texture/cubemap applied as the scene background |
+| `maxPixelRatio` | `number` | `2` | Caps `window.devicePixelRatio` on high-DPI screens |
+| `shadowMap` | `boolean \| RendererShadowMapOptions` | `false` | Pass `true` for soft shadows (`PCFSoftShadowMap`) |
+| `outputColorSpace` | `THREE.ColorSpace` | `THREE.SRGBColorSpace` | Renderer output color space |
+
+---
+
+## `spawnMesh()`
+
+`spawnMesh` creates an entity with `Position`, `Rotation`, `Scale`, and `MeshRef` components, adds the `THREE.Mesh` to the scene, and returns the entity ID.
+
+```typescript
+import { spawnMesh } from '@arcane-engine/renderer';
+import * as THREE from 'three';
+
+const geometry = new THREE.BoxGeometry(1, 1, 1);
+const material = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
+
+// Optional position overrides (partial { x?, y?, z? })
+const cube = spawnMesh(world, ctx, geometry, material, { x: 0, y: 1, z: -3 });
+```
+
+You can then move the cube by mutating its `Position` component — `renderSystem` will sync it to Three.js on the next frame.
+
+---
+
+## `renderSystem()`
+
+`renderSystem(ctx)` returns a `SystemFn` that:
+
+1. Queries every entity that has both `Position` and `MeshRef`.
+2. Syncs `Position`, `Rotation`, and `Scale` (when present) to the Three.js mesh.
+3. Calls `ctx.renderer.render(ctx.scene, ctx.camera)`.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import { renderSystem } from '@arcane-engine/renderer';
+
+// Register after systems that modify positions or rotations
+registerSystem(world, renderSystem(ctx));
+```
+
+<Note>
+Register `renderSystem` last so that all positional updates from physics, input, and gameplay systems are already applied before the frame is drawn.
+</Note>
+
+---
+
+## Lighting helpers
+
+### `addEnvironmentLighting()`
+
+Adds an `AmbientLight` and a `HemisphereLight` for soft fill lighting suited to physically-based materials.
+
+```typescript
+import {
+  addEnvironmentLighting,
+  createRenderer,
+} from '@arcane-engine/renderer';
+
+const ctx = createRenderer({ shadowMap: true });
+
+addEnvironmentLighting(ctx, {
+  ambientIntensity: 0.3,
+  hemisphereIntensity: 1.1,
+});
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `background` | `SceneBackground` | — | Optional scene background to apply |
+| `ambientColor` | `ColorRepresentation` | `0xffffff` | Ambient light color |
+| `ambientIntensity` | `number` | `0.35` | Ambient light intensity |
+| `skyColor` | `ColorRepresentation` | `0xdbeafe` | Hemisphere sky color |
+| `groundColor` | `ColorRepresentation` | `0x1e293b` | Hemisphere ground bounce color |
+| `hemisphereIntensity` | `number` | `1.15` | Hemisphere light intensity |
+
+### `addDirectionalShadowLight()`
+
+Adds a `DirectionalLight` configured for outdoor-style shadow casting. Automatically enables the renderer's shadow map.
+
+```typescript
+import {
+  addDirectionalShadowLight,
+  createRenderer,
+} from '@arcane-engine/renderer';
+
+const ctx = createRenderer({ shadowMap: true });
+
+addDirectionalShadowLight(ctx, {
+  position: { x: 8, y: 12, z: 10 },
+});
+```
+
+Returns a `DirectionalShadowLightRig`:
+
+```typescript
+interface DirectionalShadowLightRig {
+  readonly light: THREE.DirectionalLight;
+  readonly target: THREE.Object3D;
+}
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `color` | `ColorRepresentation` | `0xffffff` | Light color |
+| `intensity` | `number` | `2.4` | Light intensity |
+| `position` | `Vector3Like` | `{ x: 8, y: 12, z: 10 }` | World-space light position |
+| `target` | `Vector3Like` | `{ x: 0, y: 0, z: 0 }` | World-space target position |
+| `mapSize` | `number` | `2048` | Shadow map size in pixels |
+| `shadowCameraExtent` | `number` | `12` | Half-width/height of orthographic shadow camera |
+| `near` | `number` | `0.5` | Shadow camera near plane |
+| `far` | `number` | `50` | Shadow camera far plane |
+| `bias` | `number` | `-0.0001` | Depth bias (reduces shadow acne) |
+| `normalBias` | `number` | `0.02` | Normal bias (reduces peter-panning) |
+
+### Recommended lighting setup
+
+```typescript
+import {
+  addDirectionalShadowLight,
+  addEnvironmentLighting,
+  createRenderer,
+} from '@arcane-engine/renderer';
+
+const ctx = createRenderer({ background: 0x020617, shadowMap: true });
+
+addEnvironmentLighting(ctx, {
+  ambientIntensity: 0.3,
+  hemisphereIntensity: 1.1,
+});
+
+addDirectionalShadowLight(ctx, {
+  position: { x: 8, y: 12, z: 10 },
+});
+```
+
+<Tip>
+Keep ambient intensity subtle (`0.2`–`0.4`) and let the hemisphere light do the soft fill (`0.9`–`1.4`). Pair with one directional key light for form and shadows.
+</Tip>
+
+---
+
+## Transform components
+
+All transform components use the `{ x, y, z }` shape and are created with `defineComponent` from `@arcane-engine/core`.
+
+```typescript
+import { defineComponent } from '@arcane-engine/core';
+import type { Object3D } from 'three';
+
+// World-space position in metres
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+
+// Euler rotation in radians (XYZ order)
+const Rotation = defineComponent('Rotation', () => ({ x: 0, y: 0, z: 0 }));
+
+// Uniform scale per axis (1 = no scaling)
+const Scale = defineComponent('Scale', () => ({ x: 1, y: 1, z: 1 }));
+
+// Reference to the Three.js object managed by renderSystem
+const MeshRef = defineComponent<{ mesh: Object3D | null }>('MeshRef', () => ({ mesh: null }));
+
+// Auto-rotation consumed by a spin system
+const Spin = defineComponent<{ axis: 'x' | 'y' | 'z'; speed: number }>(
+  'Spin',
+  () => ({ axis: 'y', speed: 1 }),
+);
+```
+
+`renderSystem` reads `Position`, `Rotation`, `Scale`, and `MeshRef` every frame. You write values to these components from your own systems — `renderSystem` takes care of pushing them into Three.js.

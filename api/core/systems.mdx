@@ -1,0 +1,223 @@
+---
+title: 'Systems'
+description: 'API reference for system registration and the game loop in @arcane-engine/core.'
+keywords: ['system', 'game loop', 'registerSystem', 'runSystems', 'createGameLoop', 'arcane-engine']
+---
+
+Systems are plain functions that run every frame. They read and write component data on entities, implementing all game logic. The game loop calls `runSystems` on a fixed timestep and triggers a render callback with an interpolation fraction for smooth visuals.
+
+## Types
+
+### SystemFn
+
+A system is a plain function that receives the world and the frame delta in seconds. No classes, no lifecycle methods.
+
+```typescript
+type SystemFn = (world: World, dt: number) => void;
+```
+
+`dt` is always in seconds. At 60 Hz the value is approximately `0.01667`.
+
+### GameLoopOptions
+
+Options passed to `createGameLoop`.
+
+```typescript
+interface GameLoopOptions {
+  /** Seconds per fixed tick. Default: 1/60 */
+  fixedStep?: number;
+  /** Called once per fixed step with dt in seconds. */
+  onTick: (dt: number) => void;
+  /** Called every animation frame; alpha is the interpolation fraction [0, 1]. */
+  onRender: (alpha: number) => void;
+}
+```
+
+### GameLoopHandle
+
+The control handle returned by `createGameLoop`.
+
+```typescript
+interface GameLoopHandle {
+  /** Start scheduling animation frames if the loop is not already running. */
+  start(): void;
+  /** Stop the loop and cancel the currently scheduled animation frame. */
+  stop(): void;
+  /** Return whether the loop is currently running. */
+  isRunning(): boolean;
+}
+```
+
+## Functions
+
+### registerSystem(world, system)
+
+Register a system function to run each frame. Systems run in the order they are registered.
+
+<ParamField path="world" type="World" required>
+  The world to register the system on.
+</ParamField>
+
+<ParamField path="system" type="SystemFn" required>
+  The system function to register.
+</ParamField>
+
+**Returns:** `void`
+
+```typescript
+import { createWorld, registerSystem } from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const gravitySystem: SystemFn = (world: World, dt: number) => {
+  // apply gravity to all entities with Velocity
+};
+
+const world = createWorld();
+registerSystem(world, gravitySystem);
+```
+
+---
+
+### unregisterSystem(world, system)
+
+Remove a previously registered system. No-op if the system is not found.
+
+<ParamField path="world" type="World" required>
+  The world to remove the system from.
+</ParamField>
+
+<ParamField path="system" type="SystemFn" required>
+  The exact system function reference to remove.
+</ParamField>
+
+**Returns:** `void`
+
+```typescript
+import { createWorld, registerSystem, unregisterSystem } from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const debugSystem: SystemFn = (world: World, dt: number) => {
+  // log entity counts, etc.
+};
+
+const world = createWorld();
+registerSystem(world, debugSystem);
+
+// Remove it when debug mode is disabled
+unregisterSystem(world, debugSystem);
+```
+
+---
+
+### runSystems(world, dt)
+
+Run every registered system in registration order. Pass the delta time in seconds since the last frame.
+
+<ParamField path="world" type="World" required>
+  The world whose systems will be run.
+</ParamField>
+
+<ParamField path="dt" type="number" required>
+  Delta time in seconds since the last frame.
+</ParamField>
+
+**Returns:** `void`
+
+```typescript
+import { createWorld, registerSystem, runSystems } from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const movementSystem: SystemFn = (world: World, dt: number) => { /* ... */ };
+const collisionSystem: SystemFn = (world: World, dt: number) => { /* ... */ };
+
+const world = createWorld();
+registerSystem(world, movementSystem);
+registerSystem(world, collisionSystem);
+
+// Manually tick at 60 Hz
+runSystems(world, 1 / 60);
+```
+
+---
+
+### createGameLoop(options)
+
+Create a browser game loop with fixed simulation ticks and interpolated render callbacks. Uses `requestAnimationFrame` internally. The loop caps elapsed time at 200 ms per frame to prevent a spiral of death after tab focus is restored.
+
+<ParamField path="options" type="GameLoopOptions" required>
+  Configuration object for the loop.
+</ParamField>
+
+<ParamField path="options.onTick" type="(dt: number) => void" required>
+  Called once per fixed step with `dt` in seconds. Run `runSystems` here.
+</ParamField>
+
+<ParamField path="options.onRender" type="(alpha: number) => void" required>
+  Called every animation frame. `alpha` is the interpolation fraction in `[0, 1]` — the fraction of a fixed step that has accumulated since the last tick. Use it to interpolate render positions for smooth visuals.
+</ParamField>
+
+<ParamField path="options.fixedStep" type="number" default="0.01667">
+  Seconds per fixed simulation tick. Defaults to `1/60` (~16.67 ms).
+</ParamField>
+
+**Returns:** `GameLoopHandle`
+
+## Usage example
+
+```typescript
+import {
+  createWorld,
+  defineComponent,
+  createEntity,
+  addComponent,
+  getComponent,
+  query,
+  registerSystem,
+  runSystems,
+  createGameLoop,
+} from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Velocity = defineComponent('Velocity', () => ({ x: 0, y: 0, z: 0 }));
+
+const movementSystem: SystemFn = (world: World, dt: number) => {
+  for (const entity of query(world, [Position, Velocity])) {
+    const pos = getComponent(world, entity, Position)!;
+    const vel = getComponent(world, entity, Velocity)!;
+    pos.x += vel.x * dt;
+    pos.y += vel.y * dt;
+    pos.z += vel.z * dt;
+  }
+};
+
+const world = createWorld();
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, player, Velocity, { x: 2, y: 0, z: 0 });
+registerSystem(world, movementSystem);
+
+const loop = createGameLoop({
+  fixedStep: 1 / 60,
+  onTick(dt) {
+    // dt === 1/60 on every call
+    runSystems(world, dt);
+  },
+  onRender(alpha) {
+    // alpha is the interpolation fraction [0, 1]
+    // use it to smoothly interpolate render positions
+    renderer.render(alpha);
+  },
+});
+
+loop.start();
+
+// Stop the loop (e.g. when the page is hidden or a menu is opened)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    loop.stop();
+  } else {
+    loop.start();
+  }
+});
+```

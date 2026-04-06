@@ -1,0 +1,581 @@
+---
+title: '@arcane-engine/gameplay API'
+description: 'Complete API reference for the @arcane-engine/gameplay package — health, damage, game state, spawn points, and interaction system.'
+keywords: ['gameplay', 'health', 'damage', 'interaction', 'game state', 'spawn', 'player']
+---
+
+The `@arcane-engine/gameplay` package provides core gameplay primitives: health, damage, game state, spawn points, and an interaction system. All systems are pure ECS — no DOM, no rendering.
+
+## Installation
+
+```bash
+pnpm add @arcane-engine/gameplay
+```
+
+`@arcane-engine/core` is a peer dependency. If you want `interactionSystem`, also install `@arcane-engine/input` and `@arcane-engine/renderer`. For physics-backed proximity checks, install `@arcane-engine/physics`.
+
+---
+
+## Components
+
+### `Health`
+
+Tracks an entity's hit points.
+
+```typescript
+const Health = defineComponent<{
+  current: number;
+  max: number;
+}>('Health', () => ({ current: 10, max: 10 }))
+```
+
+<ResponseField name="current" type="number" default="10">
+  Current hit points. Set to `0` by `healthSystem` when the entity dies.
+</ResponseField>
+
+<ResponseField name="max" type="number" default="10">
+  Maximum hit points. Used by `respawn` to reset health to full.
+</ResponseField>
+
+---
+
+### `Damage`
+
+One-shot damage event consumed by `healthSystem`. Add this component to a target entity to schedule damage for the current frame.
+
+```typescript
+const Damage = defineComponent<{
+  amount: number;
+  source: Entity | null;
+}>('Damage', () => ({ amount: 1, source: null }))
+```
+
+<ResponseField name="amount" type="number">
+  Amount of damage to deal. Subtracted from `Health.current`.
+</ResponseField>
+
+<ResponseField name="source" type="Entity | null">
+  The entity that caused the damage, or `null` if no source.
+</ResponseField>
+
+<Note>
+  Use the `dealDamage` helper rather than adding `Damage` manually.
+</Note>
+
+---
+
+### `Interactable`
+
+Marks an entity as something the player can activate with the `E` key. `interactionSystem` selects the closest valid interactable in range and writes `InInteractionRange` to the player entity.
+
+```typescript
+const Interactable = defineComponent<InteractableData>('Interactable', ...)
+```
+
+<ResponseField name="promptText" type="string" default="'Press E to interact'">
+  Text shown in the HUD when this entity is the focused interaction target.
+</ResponseField>
+
+<ResponseField name="interactionRange" type="number" default="2">
+  Maximum distance in metres for the interaction to be considered in range.
+</ResponseField>
+
+<ResponseField name="enabled" type="boolean" default="true">
+  Whether this interactable can currently be focused or activated.
+</ResponseField>
+
+<ResponseField name="requiresFacing" type="boolean" default="false">
+  When `true`, the player must be facing the interactable for it to be selected.
+</ResponseField>
+
+<ResponseField name="cooldown" type="number" default="0">
+  Seconds between activations. `0` means one-shot: after the first activation, the interactable can never activate again unless `lastActivatedAt` is manually reset.
+</ResponseField>
+
+<ResponseField name="lastActivatedAt" type="number">
+  Internal interaction clock timestamp in seconds. Defaults to `-Infinity`. Do not assign directly.
+</ResponseField>
+
+---
+
+### `Activated`
+
+One-tick event component written by `interactionSystem` when the player presses `E` on a focused interactable. `interactionSystem` removes it at the start of the next tick, so systems in the same frame can still read it.
+
+```typescript
+const Activated = defineComponent<ActivatedData>('Activated', ...)
+```
+
+<ResponseField name="activatedBy" type="Entity">
+  The entity (typically the player) that triggered the activation.
+</ResponseField>
+
+---
+
+### `InInteractionRange`
+
+Focus data written onto the player entity for the current valid interaction target. A HUD layer can read this to show the active prompt without re-implementing the focus logic.
+
+```typescript
+const InInteractionRange = defineComponent<InInteractionRangeData>('InInteractionRange', ...)
+```
+
+<ResponseField name="interactableEntity" type="Entity">
+  The entity currently in interaction range and selected as the focus target.
+</ResponseField>
+
+<ResponseField name="distance" type="number">
+  Distance in metres from the player to the focused interactable.
+</ResponseField>
+
+---
+
+### `GameState`
+
+Singleton component tracking top-level game flow. Create one entity with this component per scene.
+
+```typescript
+const GameState = defineComponent<GameStateData>('GameState', ...)
+```
+
+<ResponseField name="phase" type="'playing' | 'paused' | 'dead' | 'win' | 'custom'" default="'playing'">
+  Current game phase. `'dead'` is set by `healthSystem` when the player reaches 0 hp. `'win'` is set by `gameStateSystem` when all hostiles are destroyed.
+</ResponseField>
+
+<ResponseField name="customPhase" type="string" default="''">
+  Arbitrary string for game-specific phases. Use with `phase: 'custom'`.
+</ResponseField>
+
+<ResponseField name="kills" type="number" default="0">
+  Total hostile entities killed. Incremented by `healthSystem` by `Hostile.scoreValue`.
+</ResponseField>
+
+<ResponseField name="score" type="number" default="0">
+  Total score. Incremented by `healthSystem` by `Hostile.scoreValue` when a hostile is destroyed.
+</ResponseField>
+
+<ResponseField name="elapsedTime" type="number" default="0">
+  Total seconds elapsed while `phase === 'playing'`. Updated by `gameStateSystem`.
+</ResponseField>
+
+---
+
+### `Hostile`
+
+Marks an entity as hostile. When destroyed by `healthSystem`, `GameState.kills` and `GameState.score` are incremented by `scoreValue`.
+
+```typescript
+const Hostile = defineComponent<{
+  scoreValue: number;
+}>('Hostile', () => ({ scoreValue: 1 }))
+```
+
+<ResponseField name="scoreValue" type="number" default="1">
+  How much this entity contributes to `GameState.kills` and `GameState.score` when destroyed.
+</ResponseField>
+
+---
+
+### `Player`
+
+Tag component marking the player entity. Used by `healthSystem`, `interactionSystem`, and the `getPlayer` helper. Entities with `Player` receive the `Dead` marker instead of being destroyed when they reach 0 hp.
+
+```typescript
+const Player = defineComponent('Player', () => ({}))
+```
+
+No fields.
+
+---
+
+### `Dead`
+
+Marker added by `healthSystem` when an entity reaches 0 hp. Non-player entities are destroyed immediately; player entities receive this marker and remain in the world.
+
+```typescript
+const Dead = defineComponent<{
+  killedBy: Entity | null;
+}>('Dead', () => ({ killedBy: null }))
+```
+
+<ResponseField name="killedBy" type="Entity | null">
+  The entity that dealt the fatal damage, or `null` if no source was provided.
+</ResponseField>
+
+---
+
+### `SpawnPoint`
+
+A named spawn location in the world. Used by `respawn` to reposition entities.
+
+```typescript
+const SpawnPoint = defineComponent<{
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}>('SpawnPoint', () => ({ id: 'default', x: 0, y: 0, z: 0, yaw: 0 }))
+```
+
+<ResponseField name="id" type="string" default="'default'">
+  Name used to identify this spawn point. Pass to `respawn(world, entity, id)` to respawn at a specific point.
+</ResponseField>
+
+<ResponseField name="x" type="number" default="0">
+  World-space X position.
+</ResponseField>
+
+<ResponseField name="y" type="number" default="0">
+  World-space Y position.
+</ResponseField>
+
+<ResponseField name="z" type="number" default="0">
+  World-space Z position.
+</ResponseField>
+
+<ResponseField name="yaw" type="number" default="0">
+  Facing direction in radians at the spawn point.
+</ResponseField>
+
+---
+
+## Systems
+
+### `healthSystem`
+
+```typescript
+function healthSystem(world: World, dt: number): void
+```
+
+Processes `Damage` components, updates `Health`, and handles death:
+
+- Subtracts `Damage.amount` from `Health.current` and removes the `Damage` component.
+- When `Health.current` reaches `0` on a non-player entity: calls `destroyEntity`, increments `GameState.kills` and `GameState.score` if the entity is `Hostile`.
+- When `Health.current` reaches `0` on a player entity: adds the `Dead` marker, sets `GameState.phase` to `'dead'`. The entity is **not** destroyed.
+- Skips damage on player entities that already have `Dead`.
+
+Register with `registerSystem(world, healthSystem)`.
+
+---
+
+### `gameStateSystem`
+
+```typescript
+function gameStateSystem(world: World, dt: number): void
+```
+
+Maintains the `GameState` singleton:
+
+- Increments `GameState.elapsedTime` by `dt` while `phase === 'playing'`.
+- Sets `phase` to `'win'` when all `Hostile` entities are destroyed and at least one kill has been recorded.
+
+Register with `registerSystem(world, gameStateSystem)`.
+
+---
+
+### `interactionSystem`
+
+```typescript
+const interactionSystem: SystemFn
+```
+
+Selects the closest valid interactable for the current player, mirrors that focus onto `InInteractionRange`, and writes one-tick `Activated` events when the player presses `E`.
+
+The system reads:
+- `Player` from this package.
+- `InputState` and optional `FPSCamera` from `@arcane-engine/input`.
+- `Position` and optional `Rotation` from `@arcane-engine/renderer`.
+- Optional `TriggerVolume` data from `@arcane-engine/physics` for physics-backed proximity.
+
+Old `Activated` components are removed at the start of each tick, so later systems in the same frame can still respond to them.
+
+Register with `registerSystem(world, interactionSystem)`.
+
+---
+
+## Utility functions
+
+### `dealDamage`
+
+```typescript
+function dealDamage(world: World, target: Entity, amount: number, source?: Entity): void
+```
+
+Adds a `Damage` component to the target entity. `healthSystem` processes it on the next tick.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="target" type="Entity" required>
+  The entity to deal damage to.
+</ParamField>
+
+<ParamField path="amount" type="number" required>
+  Amount of damage to deal.
+</ParamField>
+
+<ParamField path="source" type="Entity">
+  Optional entity that caused the damage.
+</ParamField>
+
+```typescript
+dealDamage(world, enemy, 3, player);
+```
+
+---
+
+### `makeInteractable`
+
+```typescript
+function makeInteractable(world: World, entity: Entity, options: MakeInteractableOptions): void
+```
+
+Adds or replaces an `Interactable` component on an entity with sane defaults.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to make interactable.
+</ParamField>
+
+<ParamField path="options" type="MakeInteractableOptions" required>
+  Interaction configuration.
+
+  <Expandable title="MakeInteractableOptions">
+    <ResponseField name="promptText" type="string" required>
+      Text to display in the HUD when this entity is the focus target.
+    </ResponseField>
+    <ResponseField name="range" type="number">
+      Interaction range in metres. Alias for `interactionRange`. Defaults to `2`.
+    </ResponseField>
+    <ResponseField name="interactionRange" type="number">
+      Interaction range in metres. Takes precedence over `range`.
+    </ResponseField>
+    <ResponseField name="enabled" type="boolean">
+      Whether the interactable starts enabled. Defaults to `true`.
+    </ResponseField>
+    <ResponseField name="requiresFacing" type="boolean">
+      Whether the player must face the target. Defaults to `false`.
+    </ResponseField>
+    <ResponseField name="cooldown" type="number">
+      Seconds between activations. Defaults to `0` (one-shot).
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+```typescript
+makeInteractable(world, door, {
+  promptText: 'Press E to open the door',
+  range: 2,
+  requiresFacing: true,
+  cooldown: 1,
+});
+```
+
+---
+
+### `respawn`
+
+```typescript
+function respawn(world: World, entity: Entity, spawnId?: string): void
+```
+
+Resets an entity after death: restores `Health.current` to `Health.max`, removes the `Dead` marker, repositions to a `SpawnPoint`, and resets `GameState.phase` to `'playing'` for player entities.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The entity to respawn.
+</ParamField>
+
+<ParamField path="spawnId" type="string">
+  Optional spawn point ID. When omitted, uses the first available `SpawnPoint`.
+</ParamField>
+
+---
+
+### `setInteractableEnabled`
+
+```typescript
+function setInteractableEnabled(world: World, entity: Entity, enabled: boolean): void
+```
+
+Enables or disables an existing `Interactable`. Disabled interactables cannot be focused or activated. No-op when the entity does not have `Interactable`.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The interactable entity.
+</ParamField>
+
+<ParamField path="enabled" type="boolean" required>
+  `true` to enable, `false` to disable.
+</ParamField>
+
+---
+
+### `wasActivated`
+
+```typescript
+function wasActivated(world: World, entity: Entity): ActivatedData | null
+```
+
+Returns this tick's `Activated` event data, or `null` if the entity was not activated this frame. Use in gameplay systems to respond to player interaction.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+<ParamField path="entity" type="Entity" required>
+  The interactable entity to check.
+</ParamField>
+
+**Returns** `ActivatedData | null`
+
+<ResponseField name="activatedBy" type="Entity">
+  The entity that triggered the activation (typically the player).
+</ResponseField>
+
+```typescript
+if (wasActivated(world, switchEntity)) {
+  openDoor(world);
+}
+```
+
+---
+
+### `getGameState`
+
+```typescript
+function getGameState(world: World): GameStateData | undefined
+```
+
+Returns the `GameState` data from the first entity that has it, or `undefined` if no `GameState` entity exists.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+**Returns** `GameStateData | undefined`.
+
+```typescript
+const gs = getGameState(world);
+if (gs?.phase === 'win') {
+  showWinScreen();
+}
+```
+
+---
+
+### `getPlayer`
+
+```typescript
+function getPlayer(world: World): Entity | undefined
+```
+
+Returns the first entity with a `Player` component, or `undefined` if no player exists.
+
+<ParamField path="world" type="World" required>
+  The ECS world.
+</ParamField>
+
+**Returns** `Entity | undefined`.
+
+---
+
+## Quick start example
+
+```typescript
+import { createWorld, createEntity, addComponent, registerSystem } from '@arcane-engine/core';
+import {
+  Health,
+  Player,
+  Hostile,
+  GameState,
+  SpawnPoint,
+  healthSystem,
+  gameStateSystem,
+  dealDamage,
+  getGameState,
+} from '@arcane-engine/gameplay';
+
+const world = createWorld();
+
+// Create the game state singleton
+const gsEntity = createEntity(world);
+addComponent(world, gsEntity, GameState);
+
+// Create the player
+const player = createEntity(world);
+addComponent(world, player, Player);
+addComponent(world, player, Health, { current: 100, max: 100 });
+
+// Create an enemy
+const enemy = createEntity(world);
+addComponent(world, enemy, Health, { current: 3, max: 3 });
+addComponent(world, enemy, Hostile, { scoreValue: 10 });
+
+// Register systems
+registerSystem(world, healthSystem);
+registerSystem(world, gameStateSystem);
+
+// Deal damage — processed next tick
+dealDamage(world, enemy, 3, player);
+
+// After systems run: enemy is destroyed, kills = 1, score = 10
+const gs = getGameState(world);
+console.log(gs?.kills);  // 1
+console.log(gs?.score);  // 10
+```
+
+## Door switch example
+
+```typescript
+import { addComponent, createEntity, getComponent, registerSystem } from '@arcane-engine/core';
+import { InputState } from '@arcane-engine/input';
+import { Position } from '@arcane-engine/renderer';
+import {
+  InInteractionRange,
+  Interactable,
+  Player,
+  interactionSystem,
+  makeInteractable,
+  wasActivated,
+} from '@arcane-engine/gameplay';
+
+const player = createEntity(world);
+addComponent(world, player, Player);
+addComponent(world, player, Position, { x: 0, y: 0, z: 0 });
+
+const switchEntity = createEntity(world);
+addComponent(world, switchEntity, Position, { x: 0, y: 0, z: -1.5 });
+makeInteractable(world, switchEntity, {
+  promptText: 'Press E to open the door',
+  range: 2,
+  requiresFacing: true,
+  cooldown: 1,
+});
+
+registerSystem(world, interactionSystem);
+registerSystem(world, (world) => {
+  // Show HUD prompt
+  const focus = getComponent(world, player, InInteractionRange);
+  if (focus) {
+    const interactable = getComponent(world, focus.interactableEntity, Interactable);
+    console.log(interactable?.promptText);
+  }
+
+  // Respond to activation
+  if (wasActivated(world, switchEntity)) {
+    console.log('Open the door');
+  }
+});
+```

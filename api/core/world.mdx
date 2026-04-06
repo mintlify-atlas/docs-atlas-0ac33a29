@@ -1,0 +1,113 @@
+---
+title: 'World'
+description: 'API reference for world creation and management in @arcane-engine/core.'
+keywords: ['world', 'ECS', 'createWorld', 'resetWorld', 'arcane-engine']
+---
+
+The `World` is the central ECS container. It holds all entities, their component data, registered systems, and the bitmask bookkeeping used for fast queries. Every function in `@arcane-engine/core` operates on a world you create.
+
+## Types
+
+### World
+
+```typescript
+interface World {
+  /** All live entity IDs. */
+  entities: Set<Entity>;
+  /** Component stores keyed by component name → (entity → data). */
+  components: Map<string, Map<Entity, unknown>>;
+  /** Registered systems, run in order by runSystems(). */
+  systems: SystemFn[];
+  /** Next entity ID to hand out. */
+  nextId: number;
+  /** Per-entity bitmask tracking which components are attached. */
+  entityMasks: Map<Entity, bigint>;
+  /** Bit assigned to each component type name. */
+  componentBits: Map<string, bigint>;
+  /** Next power-of-two bit to assign to a new component type. */
+  nextBit: bigint;
+}
+```
+
+You typically treat `World` as an opaque container and interact with it exclusively through the core API functions. Avoid mutating its fields directly.
+
+## Functions
+
+### createWorld()
+
+Create a new, empty world. All entities, components, systems, and bitmask state start fresh.
+
+**Returns:** `World`
+
+```typescript
+import { createWorld } from '@arcane-engine/core';
+
+const world = createWorld();
+```
+
+---
+
+### resetWorld(world)
+
+Reset an existing world back to its initial empty state. Clears all entities, component data, registered systems, and bitmask bookkeeping.
+
+<ParamField path="world" type="World" required>
+  The world to reset.
+</ParamField>
+
+**Returns:** `void`
+
+<Warning>
+  `resetWorld` removes everything — entities, components, and systems alike.
+  The scene manager calls this automatically between scene transitions. Prefer
+  `createSceneManager` over calling `resetWorld` directly.
+</Warning>
+
+```typescript
+import { createWorld, resetWorld, createEntity } from '@arcane-engine/core';
+
+const world = createWorld();
+const player = createEntity(world); // player = 0
+
+resetWorld(world);
+
+// world is empty again; player no longer exists
+```
+
+## Usage example
+
+```typescript
+import {
+  createWorld,
+  createEntity,
+  defineComponent,
+  addComponent,
+  getComponent,
+  registerSystem,
+  runSystems,
+  resetWorld,
+} from '@arcane-engine/core';
+import type { World, SystemFn } from '@arcane-engine/core';
+
+const Position = defineComponent('Position', () => ({ x: 0, y: 0, z: 0 }));
+const Velocity = defineComponent('Velocity', () => ({ x: 0, y: 0, z: 0 }));
+
+const movementSystem: SystemFn = (world: World, dt: number) => {
+  // systems receive the world and delta time in seconds
+};
+
+// 1. Create a world
+const world = createWorld();
+
+// 2. Populate it
+const player = createEntity(world);
+addComponent(world, player, Position, { x: 5, y: 0, z: 0 });
+addComponent(world, player, Velocity, { x: 1, y: 0, z: 0 });
+registerSystem(world, movementSystem);
+
+// 3. Tick it
+runSystems(world, 1 / 60);
+
+// 4. Tear it down when no longer needed
+resetWorld(world);
+```

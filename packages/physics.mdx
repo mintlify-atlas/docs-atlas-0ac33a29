@@ -1,0 +1,319 @@
+---
+title: "@arcane-engine/physics"
+description: "Rapier-powered physics for Arcane Engine: rigid bodies, colliders, character controller, raycasts, and trigger volumes."
+---
+
+`@arcane-engine/physics` adds Rapier physics to your Arcane Engine game. It is optional — the core and renderer packages stay physics-agnostic, so you only pull it in when you need it.
+
+What it gives you:
+
+- Gravity and a simulated physics world
+- Solid floors, walls, and level geometry
+- Rigid bodies (fixed, dynamic, and kinematic)
+- Box colliders with optional bounciness and friction
+- FPS-style character controller
+- Raycast for hitscan weapons and interaction checks
+- Trigger volumes for pickups, doors, and damage zones
+
+## Install
+
+```bash
+pnpm add @arcane-engine/physics @arcane-engine/core @arcane-engine/input @arcane-engine/renderer
+```
+
+<Warning>
+  You must call and await `initPhysics()` **once** before calling `createPhysicsContext()`. This loads the Rapier WASM module. Calling it more than once is safe — subsequent calls resolve immediately.
+</Warning>
+
+## Setup
+
+<Steps>
+  ### Initialize the WASM module
+
+  Call this before any other physics code — typically at the top of your scene's `preload()` function.
+
+  ```typescript
+  import { initPhysics } from '@arcane-engine/physics';
+
+  await initPhysics();
+  ```
+
+  ### Create a physics context
+
+  `createPhysicsContext()` creates a Rapier world. Create one context per scene and pass it to the system factories. Contexts are not reused across scenes.
+
+  ```typescript
+  import { createPhysicsContext } from '@arcane-engine/physics';
+
+  const physics = createPhysicsContext();
+  // Override gravity (default is standard Earth: { x: 0, y: -9.81, z: 0 })
+  const physics = createPhysicsContext({ gravity: { y: -20 } });
+  ```
+
+  ### Register the physics system
+
+  ```typescript
+  import { registerSystem } from '@arcane-engine/core';
+  import { physicsSystem } from '@arcane-engine/physics';
+
+  registerSystem(world, physicsSystem(physics));
+  ```
+</Steps>
+
+## Rigid Bodies
+
+Add `RigidBody` and `BoxCollider` together to make an entity participate in the physics simulation.
+
+```typescript
+import { addComponent } from '@arcane-engine/core';
+import { RigidBody, BoxCollider } from '@arcane-engine/physics';
+import { Position, Rotation } from '@arcane-engine/renderer';
+
+// Fixed floor — never moves
+addComponent(world, floor, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, floor, Rotation);
+addComponent(world, floor, RigidBody, { type: 'fixed' });
+addComponent(world, floor, BoxCollider, { hx: 10, hy: 0.5, hz: 10 });
+
+// Dynamic crate — simulated by Rapier, position synced back to ECS each tick
+addComponent(world, crate, Position, { x: 0, y: 5, z: 0 });
+addComponent(world, crate, Rotation);
+addComponent(world, crate, RigidBody, { type: 'dynamic' });
+addComponent(world, crate, BoxCollider, { hx: 0.5, hy: 0.5, hz: 0.5, restitution: 0.3 });
+```
+
+### RigidBody types
+
+| Type | Behaviour |
+|---|---|
+| `'fixed'` | Immovable. Use for floors, walls, and level geometry. |
+| `'dynamic'` | Driven by gravity and forces. Rapier syncs position and rotation back into ECS each tick. |
+| `'kinematic'` | Your code moves it directly each frame. Not driven by gravity. The physics system does **not** sync kinematic transforms back into ECS. |
+
+### BoxCollider fields
+
+| Field | Type | Description |
+|---|---|---|
+| `hx` | `number` | Half-extent along X in metres. |
+| `hy` | `number` | Half-extent along Y in metres. |
+| `hz` | `number` | Half-extent along Z in metres. |
+| `restitution` | `number?` | Bounciness from 0 to 1. Defaults to Rapier's built-in value. |
+| `friction` | `number?` | Surface friction from 0 to 1. Defaults to Rapier's built-in value. |
+
+<Tip>
+  A `BoxCollider` with `{ hx: 0.5, hy: 0.5, hz: 0.5 }` produces a 1 m × 1 m × 1 m collision box. Half-extents are distances from the centre to each face.
+</Tip>
+
+## FPS Character Controller
+
+For a physics-backed first-person player, use `CharacterController` on a kinematic rigid body.
+
+### Required components on the player entity
+
+- `RigidBody` with `{ type: 'kinematic' }`
+- `BoxCollider`
+- `Position`
+- `FPSCamera` (from `@arcane-engine/input`)
+- `CharacterController`
+
+### CharacterController fields
+
+| Field | Type | Description |
+|---|---|---|
+| `speed` | `number` | Horizontal move speed in m/s. Default `5`. |
+| `jumpSpeed` | `number` | Upward velocity applied when jumping, in m/s. Default `6`. |
+| `grounded` | `boolean` | Whether the controller detected ground contact last tick. Overwritten each frame — do not set manually. |
+| `_velocityY` | `number` | Internal vertical velocity for gravity and jumps. Do not set manually. |
+
+### System registration order
+
+Register systems in this order for a physics-backed FPS game:
+
+<Steps>
+  ### physicsSystem
+
+  Steps the Rapier world forward.
+
+  ```typescript
+  registerSystem(world, physicsSystem(physicsCtx));
+  ```
+
+  ### characterControllerSystem
+
+  Reads WASD + Space from `InputState`, applies movement via Rapier's kinematic character controller.
+
+  ```typescript
+  registerSystem(world, characterControllerSystem(physicsCtx));
+  ```
+
+  ### fpsCameraSystem
+
+  Updates camera orientation after the controller has moved the body.
+
+  ```typescript
+  registerSystem(world, fpsCameraSystem(rendererCtx));
+  ```
+
+  ### renderSystem
+
+  Renders the scene with up-to-date transforms.
+
+  ```typescript
+  registerSystem(world, renderSystem(rendererCtx));
+  ```
+</Steps>
+
+## Raycast
+
+Use `raycast()` for hitscan weapons or interaction checks. It is a plain function, not a system — call it imperatively, for example inside a weapon system on fire input.
+
+```typescript
+import { raycast, getEntityByColliderHandle } from '@arcane-engine/physics';
+
+const hit = raycast(
+  physics,
+  { x: 0, y: 2, z: 0 },    // origin
+  { x: 0, y: 0, z: -1 },   // direction (normalised internally)
+  100,                       // max distance in metres
+);
+
+if (hit) {
+  console.log('hit at', hit.point, 'distance', hit.distance);
+
+  // Resolve the Rapier collider handle to an ECS entity
+  const entity = getEntityByColliderHandle(physics, hit.colliderHandle);
+}
+```
+
+`raycast()` returns a `RaycastHit` or `null`.
+
+### RaycastHit fields
+
+| Field | Type | Description |
+|---|---|---|
+| `colliderHandle` | `number` | Rapier collider handle of the first object hit. |
+| `point` | `{ x, y, z }` | World-space intersection point. |
+| `normal` | `{ x, y, z }` | Surface normal at the hit point. |
+| `distance` | `number` | Distance in metres from origin to hit point. |
+
+<Note>
+  `colliderHandle` is a Rapier-internal number, not an ECS entity ID. Use `getEntityByColliderHandle(ctx, hit.colliderHandle)` to get the entity back.
+</Note>
+
+## Trigger Volumes
+
+Use `TriggerVolume` with `triggerVolumeSystem()` for proximity-based game logic: pickups, zone damage, door triggers, objectives, and more.
+
+The system maintains three sets on each `TriggerVolume` component each tick:
+
+| Set | Contents |
+|---|---|
+| `entities` | All entities currently overlapping the trigger. |
+| `entered` | Entities that entered this tick. |
+| `exited` | Entities that exited this tick. |
+
+Read these sets in your own gameplay systems. Do not write to them directly.
+
+### Registering the system
+
+Register `triggerVolumeSystem` **after** `physicsSystem` so it reads the latest collider positions.
+
+```typescript
+import { registerSystem } from '@arcane-engine/core';
+import {
+  physicsSystem,
+  triggerVolumeSystem,
+} from '@arcane-engine/physics';
+
+registerSystem(world, physicsSystem(physics));
+registerSystem(world, triggerVolumeSystem(physics));
+```
+
+### Spawning a trigger volume
+
+```typescript
+import { spawnTriggerVolume } from '@arcane-engine/physics';
+
+// Box trigger
+const trigger = spawnTriggerVolume(world, physics, {
+  position: { x: 0, y: 1, z: 0 },
+  shape: 'box',
+  halfExtents: { x: 2, y: 1, z: 2 },
+});
+
+// Sphere trigger
+const sphereTrigger = spawnTriggerVolume(world, physics, {
+  position: { x: 5, y: 0, z: 5 },
+  shape: 'sphere',
+  radius: 3,
+});
+```
+
+### Querying a trigger volume
+
+```typescript
+import {
+  isInsideTrigger,
+  getEntitiesInTrigger,
+} from '@arcane-engine/physics';
+
+// Check if a specific entity is inside
+const inside = isInsideTrigger(world, trigger, playerEntity);
+
+// Get all entities currently inside as an array
+const occupants = getEntitiesInTrigger(world, trigger);
+```
+
+You can also read `entered` and `exited` directly from the component in a custom system:
+
+```typescript
+import { getComponent } from '@arcane-engine/core';
+import { TriggerVolume } from '@arcane-engine/physics';
+
+const vol = getComponent(world, trigger, TriggerVolume);
+if (vol) {
+  for (const entity of vol.entered) {
+    console.log('entity entered:', entity);
+  }
+  for (const entity of vol.exited) {
+    console.log('entity exited:', entity);
+  }
+}
+```
+
+## Quick Start
+
+A complete example: a dynamic cube falling onto a fixed floor.
+
+```typescript
+import { addComponent, createEntity, createWorld, registerSystem } from '@arcane-engine/core';
+import { Position, Rotation } from '@arcane-engine/renderer';
+import {
+  BoxCollider,
+  createPhysicsContext,
+  initPhysics,
+  physicsSystem,
+  RigidBody,
+} from '@arcane-engine/physics';
+
+await initPhysics();
+
+const world = createWorld();
+const physics = createPhysicsContext();
+
+registerSystem(world, physicsSystem(physics));
+
+// Fixed ground plane
+const ground = createEntity(world);
+addComponent(world, ground, Position, { x: 0, y: 0, z: 0 });
+addComponent(world, ground, Rotation);
+addComponent(world, ground, RigidBody, { type: 'fixed' });
+addComponent(world, ground, BoxCollider, { hx: 10, hy: 0.5, hz: 10 });
+
+// Dynamic cube — falls under gravity and lands on the ground
+const cube = createEntity(world);
+addComponent(world, cube, Position, { x: 0, y: 5, z: 0 });
+addComponent(world, cube, Rotation);
+addComponent(world, cube, RigidBody, { type: 'dynamic' });
+addComponent(world, cube, BoxCollider, { hx: 0.5, hy: 0.5, hz: 0.5 });
+```

@@ -1,0 +1,116 @@
+---
+title: "@arcane-engine/server"
+description: "A tiny WebSocket relay server for Arcane Engine multiplayer demos."
+---
+
+`@arcane-engine/server` is a minimal Node.js WebSocket relay for Arcane Engine multiplayer prototypes. It does not run any game logic or simulation — it only forwards messages between connected clients.
+
+<Warning>
+  This package is designed for prototypes and teaching examples, not production-grade multiplayer servers. It supports a maximum of **4 connected clients** and keeps clients authoritative for their own movement.
+</Warning>
+
+## What it relays
+
+The server forwards these message types between clients:
+
+- Player joined
+- Player moved
+- Player shot
+- Player left
+- Ping / pong
+
+No game state lives on the server. Each client simulates itself and sends its position to the relay, which broadcasts it to everyone else.
+
+## Run
+
+<Steps>
+  ### Build the package
+
+  ```bash
+  pnpm --filter @arcane-engine/server build
+  ```
+
+  ### Start the relay
+
+  ```bash
+  pnpm --filter @arcane-engine/server start
+  ```
+</Steps>
+
+The relay listens on `ws://localhost:8765` by default.
+
+## API
+
+### startRelayServer(options?)
+
+Starts the relay and returns a handle for the running server.
+
+```typescript
+import { startRelayServer } from '@arcane-engine/server';
+
+const relay = startRelayServer({
+  port: 8765,
+  host: '127.0.0.1',
+  onPlayerCount(count) {
+    console.log('players connected:', count);
+  },
+});
+
+// Shut down cleanly
+await relay.close();
+```
+
+### Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `port` | `number?` | `8765` | TCP port to listen on. |
+| `host` | `string?` | — | Host to bind. Omit for all interfaces. |
+| `onPlayerCount` | `(count: number) => void` | — | Called with the current player count after each join or leave. |
+
+### Return value
+
+| Property | Type | Description |
+|---|---|---|
+| `httpServer` | `http.Server` | The underlying Node HTTP server. |
+| `wss` | `WebSocketServer` | The WebSocket server instance. |
+| `port` | `number` | The actual listening port (useful when `port: 0` for ephemeral port selection in tests). |
+| `close()` | `() => Promise<void>` | Closes both the WebSocket server and HTTP server cleanly. |
+
+## WebSocket Protocol
+
+All messages are JSON.
+
+### Server → client
+
+| Message type | Fields | When sent |
+|---|---|---|
+| `welcome` | `playerId: string`, `existingPlayers: Array<{ playerId, position, yaw }>` | Immediately after a client connects. |
+| `join` | `playerId: string`, `position: {x,y,z}`, `yaw: number` | Broadcast to all **other** clients when a player joins. |
+| `move` | `playerId: string`, `position: {x,y,z}`, `yaw: number` | Broadcast to all **other** clients when a player sends a move message. |
+| `shoot` | `playerId: string`, `origin: {x,y,z}`, `direction: {x,y,z}` | Broadcast to all **other** clients when a player shoots. |
+| `leave` | `playerId: string` | Broadcast to all **other** clients when a player disconnects. |
+| `pong` | `sentAt: number` | Sent back to the requesting client only. |
+
+### Client → server
+
+| Message type | Fields | Description |
+|---|---|---|
+| `move` | `position: {x,y,z}`, `yaw: number` | Report the client's current position and facing. |
+| `shoot` | `origin: {x,y,z}`, `direction: {x,y,z}` | Notify others of a hitscan shot origin and direction. |
+| `ping` | `sentAt: number` | Timestamp echo for a simple latency readout. |
+
+## Deploy
+
+Set the `VITE_WS_URL` environment variable in your client app to point at your hosted relay:
+
+```bash
+VITE_WS_URL=wss://your-relay-host.example.com
+```
+
+Read it in your client code with `import.meta.env.VITE_WS_URL` and fall back to `ws://localhost:8765` for local development.
+
+```typescript
+const wsUrl = import.meta.env.VITE_WS_URL ?? 'ws://localhost:8765';
+const socket = new WebSocket(wsUrl);
+```

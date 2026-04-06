@@ -1,0 +1,359 @@
+---
+title: "Loading assets"
+description: "Load textures, 3D models, and animations in Arcane Engine using the assets package."
+keywords: ["assets", "textures", "models", "glTF", "GLB", "animation", "preload", "spawnModel"]
+---
+
+The `@arcane-engine/assets` package handles everything between your source files and the screen: textures, glTF/GLB models, animation playback, and a preload flow with progress updates.
+
+The main idea is simple:
+
+1. Load imported files once into a cache
+2. Reuse them as many times as you want
+3. Dispose the cache when the scene ends
+
+## Install
+
+```bash
+pnpm add @arcane-engine/assets @arcane-engine/core @arcane-engine/renderer three
+```
+
+## Importing asset URLs in Vite
+
+Vite treats `.glb` and `.gltf` files as binary assets when you append `?url` to the import. Without it, Vite may try to parse them as JavaScript.
+
+```typescript
+// Textures can be imported directly as asset URLs
+import floorTextureUrl from './assets/floor.png';
+
+// 3D models need ?url to get the resolved asset URL
+import crystalModelUrl from './assets/crystal.glb?url';
+import beaconModelUrl from './assets/beacon.gltf?url';
+```
+
+<Note>
+  Use `?url` on `.glb` and `.gltf` imports. Plain image files like `.png` and `.svg` work without it.
+</Note>
+
+## Defining a scene manifest
+
+A manifest is a plain object that declares all the textures and models a scene needs. Marking it `as const` gives you full type inference on the returned asset bundle.
+
+```typescript
+import {
+  type SceneAssetManifest,
+} from '@arcane-engine/assets';
+
+import floorTextureUrl from './assets/floor.png';
+import crystalModelUrl from './assets/crystal.glb?url';
+import beaconModelUrl from './assets/beacon.gltf?url';
+
+const manifest = {
+  textures: {
+    floor: {
+      source: floorTextureUrl,
+      options: {
+        repeat: { x: 8, y: 8 },
+        colorSpace: 'srgb',
+      },
+    },
+  },
+  models: {
+    crystal: { source: crystalModelUrl },
+    beacon: { source: beaconModelUrl },
+  },
+} satisfies SceneAssetManifest;
+```
+
+Texture options you can set:
+
+- `repeat`: tile the texture across a surface
+- `colorSpace`: use `'srgb'` for color textures
+- `wrapX` / `wrapY`: wrapping mode
+- `minFilter` / `magFilter`: sampling filters
+
+## Preloading with a progress callback
+
+Call `preloadSceneAssets()` in your scene's `preload()` function before `setup()` runs. It resolves to an asset bundle you pass into `setup()`.
+
+```typescript
+import {
+  preloadSceneAssets,
+  type SceneAssetBundle,
+} from '@arcane-engine/assets';
+
+const manifest = { /* ... */ } satisfies SceneAssetManifest;
+
+type MySceneAssets = SceneAssetBundle<typeof manifest>;
+let sceneAssets: MySceneAssets | undefined;
+
+export async function preload(): Promise<void> {
+  const { ctx } = getGameContext();
+
+  sceneAssets = await preloadSceneAssets(ctx, manifest, {
+    onProgress(progress) {
+      console.log(
+        `${progress.loaded} / ${progress.total} — ${progress.assetName}`,
+      );
+    },
+  });
+}
+```
+
+The `onProgress` callback fires after each asset finishes loading. `progress.loaded` and `progress.total` are counts suitable for driving a loading bar.
+
+The `hello-cube` gameplay scene wires this directly to a HUD element:
+
+```typescript
+// scenes/gameplay.ts (hello-cube)
+sceneAssets = await preloadSceneAssets(
+  ctx,
+  GAMEPLAY_SCENE_ASSET_MANIFEST,
+  {
+    onProgress(progress) {
+      preloadContext.reportProgress?.({
+        loaded: progress.loaded,
+        total: progress.total,
+        label: progress.assetName
+          ? `Loaded ${progress.assetKind} "${progress.assetName}".`
+          : 'Preparing scene assets.',
+      });
+    },
+  },
+);
+```
+
+## Applying textures to materials
+
+After `preloadSceneAssets()` resolves, assign textures to Three.js materials by name. Set `needsUpdate = true` so Three.js uploads the new texture to the GPU.
+
+```typescript
+export function setup(world: World): void {
+  const assets = sceneAssets!;
+
+  const groundMaterial = new THREE.MeshStandardMaterial({ roughness: 0.96 });
+
+  // Assign by the key from your manifest
+  groundMaterial.color.set(0xffffff);
+  groundMaterial.map = assets.textures.floor;
+  groundMaterial.needsUpdate = true;
+}
+```
+
+## Spawning models
+
+### Single model
+
+`spawnModel()` loads the glTF scene graph into the Three.js scene and creates an ECS entity with `Position`, `Rotation`, `Scale`, and `MeshRef` already attached. If the model has animation clips, it also adds `AnimationPlayer`.
+
+```typescript
+import { spawnModel } from '@arcane-engine/assets';
+
+const beacon = spawnModel(world, ctx, assets.models.beacon, {
+  position: { x: 0, y: 1.1, z: -5 },
+  scale: 1.5,
+});
+```
+
+### Multiple instances of the same model
+
+`spawnModelInstances()` spawns several copies from a single loaded source. Useful for props like crystals, pillars, or pickups.
+
+```typescript
+import { spawnModelInstances } from '@arcane-engine/assets';
+
+spawnModelInstances(world, ctx, assets.models.crystal, [
+  { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+  { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+  { position: { x: 0, y: 1.2, z: 8 }, scale: 1.0 },
+]);
+```
+
+Each instance is an independent ECS entity with its own transform components.
+
+## Playing animations
+
+<Steps>
+  <Step title="Register the animation system">
+    Call `registerSystem(world, animationSystem())` once during scene setup. This system drives all `AnimationPlayer` components each frame.
+
+    ```typescript
+    import { animationSystem } from '@arcane-engine/assets';
+    import { registerSystem } from '@arcane-engine/core';
+
+    registerSystem(world, animationSystem());
+    ```
+  </Step>
+  <Step title="Look up available clip names">
+    If you are unsure what clips a model has, inspect them at runtime:
+
+    ```typescript
+    import { getModelAnimationClipNames } from '@arcane-engine/assets';
+
+    const clips = getModelAnimationClipNames(assets.models.beacon);
+    console.log(clips); // e.g. ['Idle', 'Activate', 'Death']
+    ```
+  </Step>
+  <Step title="Start a clip with playAnimation()">
+    Call `playAnimation()` with the entity returned by `spawnModel()`, the clip name, and a loop mode.
+
+    ```typescript
+    import { playAnimation } from '@arcane-engine/assets';
+
+    // Loop indefinitely
+    playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+
+    // Play once and stop
+    playAnimation(world, beacon, 'Death', { loop: 'once' });
+
+    // Bounce back and forth
+    playAnimation(world, beacon, 'Activate', { loop: 'ping-pong' });
+    ```
+  </Step>
+  <Step title="Switch clips with a crossfade">
+    Pass `fadeDuration` to blend between clips smoothly. The `hello-cube` gameplay scene fades between `'Idle'` and `'Activate'` as the player walks toward the beacon:
+
+    ```typescript
+    playAnimation(world, beaconEntity, nextClip, {
+      fadeDuration: 0.22,
+      loop: nextClip === 'Activate' ? 'ping-pong' : 'repeat',
+    });
+    ```
+  </Step>
+  <Step title="Stop a clip">
+    ```typescript
+    import { stopAnimation } from '@arcane-engine/assets';
+
+    stopAnimation(world, beacon);
+    ```
+  </Step>
+</Steps>
+
+### Loop modes
+
+| Mode | Behavior |
+|---|---|
+| `'repeat'` | Loops indefinitely |
+| `'once'` | Plays through once and freezes on the last frame |
+| `'ping-pong'` | Plays forward then backward, repeating |
+
+## Teardown and disposal
+
+Keep one asset cache per scene. When the scene ends, call `disposeAssetCache()` to release GPU textures and model geometry.
+
+```typescript
+import { disposeAssetCache } from '@arcane-engine/assets';
+
+export function teardown(world: World): void {
+  // 1. Remove Three.js objects from the scene
+  for (const entity of query(world, [MeshRef])) {
+    const meshRef = getComponent(world, entity, MeshRef);
+    if (meshRef?.mesh) {
+      ctx.scene.remove(meshRef.mesh);
+    }
+  }
+
+  // 2. Dispose scene-owned materials and geometry
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) material.dispose();
+
+  // 3. Dispose the asset cache (textures and loaded models)
+  if (sceneAssets) {
+    disposeAssetCache(sceneAssets.cache);
+    sceneAssets = undefined;
+  }
+}
+```
+
+<Warning>
+  Skipping `disposeAssetCache()` leaks GPU memory. Always call it in your scene teardown.
+</Warning>
+
+## Complete workflow
+
+```typescript
+import {
+  animationSystem,
+  disposeAssetCache,
+  playAnimation,
+  preloadSceneAssets,
+  spawnModel,
+  spawnModelInstances,
+  type SceneAssetBundle,
+  type SceneAssetManifest,
+} from '@arcane-engine/assets';
+import { registerSystem } from '@arcane-engine/core';
+import type { World } from '@arcane-engine/core';
+import * as THREE from 'three';
+
+import crystalModelUrl from './assets/crystal.glb?url';
+import beaconModelUrl from './assets/beacon.gltf?url';
+import floorTextureUrl from './assets/floor.png';
+
+const manifest = {
+  textures: {
+    floor: { source: floorTextureUrl, options: { repeat: { x: 8, y: 8 }, colorSpace: 'srgb' } },
+  },
+  models: {
+    crystal: { source: crystalModelUrl },
+    beacon: { source: beaconModelUrl },
+  },
+} satisfies SceneAssetManifest;
+
+type MyAssets = SceneAssetBundle<typeof manifest>;
+let sceneAssets: MyAssets | undefined;
+
+export async function preload(): Promise<void> {
+  const { ctx } = getGameContext();
+  sceneAssets = await preloadSceneAssets(ctx, manifest, {
+    onProgress(p) { console.log(`${p.loaded}/${p.total}`); },
+  });
+}
+
+export function setup(world: World): void {
+  const { ctx } = getGameContext();
+  const assets = sceneAssets!;
+
+  const floorMaterial = new THREE.MeshStandardMaterial({ roughness: 0.96 });
+  floorMaterial.map = assets.textures.floor;
+  floorMaterial.color.set(0xffffff);
+  floorMaterial.needsUpdate = true;
+
+  spawnModelInstances(world, ctx, assets.models.crystal, [
+    { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+    { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+  ]);
+
+  const beacon = spawnModel(world, ctx, assets.models.beacon, {
+    position: { x: 0, y: 1.1, z: -5 },
+    scale: 1.5,
+  });
+
+  registerSystem(world, animationSystem());
+  playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+}
+
+export function teardown(world: World): void {
+  if (sceneAssets) {
+    disposeAssetCache(sceneAssets.cache);
+    sceneAssets = undefined;
+  }
+}
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Managing scenes" icon="layer-group" href="/guides/scene-management">
+    Learn the preload seam and scene lifecycle.
+  </Card>
+  <Card title="Assets package reference" icon="images" href="/packages/assets">
+    Full API for every export in `@arcane-engine/assets`.
+  </Card>
+  <Card title="Building a first-person shooter" icon="crosshairs" href="/guides/first-person-shooter">
+    Combine assets with physics-backed FPS movement.
+  </Card>
+  <Card title="Renderer package" icon="display" href="/packages/renderer">
+    Materials, lighting, and mesh helpers.
+  </Card>
+</CardGroup>

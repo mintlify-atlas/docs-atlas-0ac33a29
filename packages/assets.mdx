@@ -1,0 +1,337 @@
+---
+title: '@arcane-engine/assets'
+description: 'Beginner-friendly asset helpers for Arcane Engine. Covers texture loading, glTF/GLB models, animation playback, scene preloading, and cache disposal.'
+keywords: ['assets', 'textures', 'models', 'gltf', 'glb', 'animation', 'preload', 'cache', 'arcane engine']
+---
+
+`@arcane-engine/assets` handles textures, glTF/GLB models, repeated model spawning, animation playback, scene preloading with progress updates, and explicit cache disposal.
+
+The core idea is simple: load imported files once, reuse them as many times as you want, and dispose them when the scene ends.
+
+## Install
+
+```bash
+pnpm add @arcane-engine/assets @arcane-engine/core @arcane-engine/renderer three
+```
+
+## Exports
+
+### Cache
+
+| Export | Description |
+|--------|-------------|
+| `createTextureCache()` | Create an asset cache for textures and models |
+| `disposeAssetCache(cache)` | Dispose all tracked assets owned by the cache |
+
+### Textures
+
+| Export | Description |
+|--------|-------------|
+| `loadTexture(ctx, source, options?)` | Load a texture with wrapping, filtering, and color-space settings |
+
+### Models
+
+| Export | Description |
+|--------|-------------|
+| `loadModel(cache, source)` | Load a glTF or GLB model into the cache |
+| `spawnModel(world, ctx, modelAsset, options?)` | Clone a loaded model into the scene and return the entity ID |
+| `spawnModelInstances(world, ctx, modelAsset, instances)` | Spawn a loaded model at multiple positions from one source |
+| `getModelAnimationClipNames(modelAsset)` | List the clip names available on a loaded model |
+
+### Animation
+
+| Export | Description |
+|--------|-------------|
+| `AnimationPlayer` | Component attached to spawned animated models |
+| `animationSystem()` | Returns a `SystemFn` that advances every active animation mixer |
+| `playAnimation(world, entity, clipName, options?)` | Play a named clip on a spawned model entity |
+| `stopAnimation(world, entity, options?)` | Stop the current clip on a spawned model entity |
+
+### Scene preload
+
+| Export | Description |
+|--------|-------------|
+| `preloadSceneAssets(ctx, manifest, options?)` | Load a named manifest of textures and models through one shared cache |
+
+### Types
+
+| Export | Description |
+|--------|-------------|
+| `AssetCache` | Opaque cache handle |
+| `TextureSource` | `string \| URL` |
+| `TextureLoadOptions` | Wrapping, filtering, repeat, and color-space settings |
+| `TextureColorSpace` | `'auto' \| 'srgb' \| 'none'` |
+| `TextureWrapMode` | `'repeat' \| 'clamp'` |
+| `TextureMinFilter` | Minification filter preset strings |
+| `TextureMagFilter` | Magnification filter preset strings |
+| `ModelAsset` | Opaque loaded model handle |
+| `ModelSource` | `string \| URL` |
+| `SpawnModelOptions` | `position`, `rotation`, `scale` overrides for `spawnModel` |
+| `AnimationLoopMode` | `'repeat' \| 'once' \| 'ping-pong'` |
+| `PlayAnimationOptions` | Options for `playAnimation` |
+| `StopAnimationOptions` | Options for `stopAnimation` |
+| `SceneAssetManifest` | Named texture and model entries for `preloadSceneAssets` |
+| `SceneAssetBundle` | Loaded assets plus the owning cache |
+| `SceneAssetLoadProgress` | Progress snapshot reported during `preloadSceneAssets` |
+| `PreloadSceneAssetsOptions` | Options for `preloadSceneAssets` |
+
+---
+
+## Recommended workflow
+
+<Steps>
+  <Step title="Declare a manifest">
+    List every texture and model the scene needs in one place.
+
+    ```typescript
+    import floorTextureUrl from './assets/floor.png';
+    import crystalModelUrl from './assets/crystal.glb?url';
+    import beaconModelUrl from './assets/beacon.gltf?url';
+
+    const manifest = {
+      textures: {
+        floor: {
+          source: floorTextureUrl,
+          options: {
+            repeat: { x: 8, y: 8 },
+            colorSpace: 'srgb',
+          },
+        },
+      },
+      models: {
+        crystal: { source: crystalModelUrl },
+        beacon: { source: beaconModelUrl },
+      },
+    } as const;
+    ```
+  </Step>
+  <Step title="Preload all assets">
+    ```typescript
+    import { preloadSceneAssets } from '@arcane-engine/assets';
+
+    const assets = await preloadSceneAssets(ctx, manifest, {
+      onProgress(progress) {
+        console.log(progress.loaded, progress.total, progress.assetName);
+      },
+    });
+    ```
+
+    `assets` contains `textures`, `models`, and `cache`, all typed from the manifest.
+  </Step>
+  <Step title="Apply textures and spawn models">
+    ```typescript
+    import { spawnModel, spawnModelInstances, animationSystem, playAnimation } from '@arcane-engine/assets';
+    import { registerSystem } from '@arcane-engine/core';
+
+    floorMaterial.map = assets.textures.floor;
+    floorMaterial.color.set(0xffffff);
+    floorMaterial.needsUpdate = true;
+
+    spawnModelInstances(world, ctx, assets.models.crystal, [
+      { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+      { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+    ]);
+
+    const beacon = spawnModel(world, ctx, assets.models.beacon, {
+      position: { x: 0, y: 1.1, z: -5 },
+      scale: 1.5,
+    });
+
+    registerSystem(world, animationSystem());
+    playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+    ```
+  </Step>
+  <Step title="Dispose during scene teardown">
+    ```typescript
+    disposeAssetCache(assets.cache);
+    ```
+  </Step>
+</Steps>
+
+---
+
+## `loadTexture()`
+
+Load a texture with explicit wrapping, filtering, and color-space settings. Pass a cache to avoid re-fetching the same source URL.
+
+```typescript
+import { createTextureCache, loadTexture } from '@arcane-engine/assets';
+
+const cache = createTextureCache();
+const textureCtx = { ...ctx, assetCache: cache };
+
+const floor = await loadTexture(textureCtx, floorTextureUrl, {
+  repeat: { x: 8, y: 8 },
+  colorSpace: 'srgb',
+});
+```
+
+### `TextureLoadOptions`
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `wrapX` | `TextureWrapMode` | `'repeat'` when `repeat` is set, else `'clamp'` | X-axis wrap mode |
+| `wrapY` | `TextureWrapMode` | `'repeat'` when `repeat` is set, else `'clamp'` | Y-axis wrap mode |
+| `repeat` | `{ x?: number; y?: number }` | — | UV repeat amount |
+| `minFilter` | `TextureMinFilter` | Three.js default | Minification filter |
+| `magFilter` | `TextureMagFilter` | Three.js default | Magnification filter |
+| `colorSpace` | `TextureColorSpace` | `'auto'` | Texture color space |
+
+<Tip>
+Use `colorSpace: 'srgb'` for color and albedo maps. Use `colorSpace: 'none'` for data textures like normal maps, roughness maps, or metalness maps.
+</Tip>
+
+---
+
+## `loadModel()` and `spawnModel()`
+
+`loadModel` loads a `.gltf` or `.glb` file through the asset cache and returns an opaque `ModelAsset` handle. Calling `loadModel` twice with the same source URL reuses the cached load.
+
+```typescript
+import { loadModel, spawnModel } from '@arcane-engine/assets';
+
+const cache = createTextureCache();
+const crystalAsset = await loadModel(cache, crystalModelUrl);
+
+// Spawn the same model twice — no extra file loads
+const crystal1 = spawnModel(world, ctx, crystalAsset, { position: { x: -2, y: 0, z: 0 } });
+const crystal2 = spawnModel(world, ctx, crystalAsset, { position: { x: 2, y: 0, z: 0 } });
+```
+
+`spawnModel` creates an ECS entity with `Position`, `Rotation`, `Scale`, and `MeshRef` components and adds the model root to the Three.js scene. If the loaded model includes animation clips, `spawnModel` also attaches `AnimationPlayer` automatically.
+
+### `SpawnModelOptions`
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `position` | `Partial<Vector3Like>` | World-space position for the model root |
+| `rotation` | `Partial<Vector3Like>` | Euler rotation in radians |
+| `scale` | `number \| Partial<Vector3Like>` | Uniform number or per-axis object |
+
+### `spawnModelInstances()`
+
+Spawn the same loaded model at multiple positions in one call:
+
+```typescript
+spawnModelInstances(world, ctx, assets.models.crystal, [
+  { position: { x: -4, y: 1.2, z: 0 }, scale: 1.1 },
+  { position: { x: 4, y: 1.2, z: -3 }, rotation: { y: 0.4 }, scale: 0.9 },
+]);
+```
+
+Returns `Entity[]` — one entity per instance.
+
+### `getModelAnimationClipNames()`
+
+List the animation clip names available on a loaded model asset:
+
+```typescript
+const clipNames = getModelAnimationClipNames(beaconAsset);
+// e.g. ['Idle', 'Walk', 'Run']
+```
+
+---
+
+## Animation
+
+### `animationSystem()`
+
+Returns a `SystemFn` that advances every active `AnimationMixer` (and any pending fade-out timers) each tick. Register it once after loading animated models:
+
+```typescript
+import { animationSystem } from '@arcane-engine/assets';
+import { registerSystem } from '@arcane-engine/core';
+
+registerSystem(world, animationSystem());
+```
+
+### `playAnimation()`
+
+Play a named clip on a spawned model entity. The entity must have an `AnimationPlayer` component, which `spawnModel` attaches automatically for animated models.
+
+```typescript
+import { playAnimation } from '@arcane-engine/assets';
+
+playAnimation(world, beacon, 'Idle', { loop: 'repeat' });
+playAnimation(world, beacon, 'Walk', { loop: 'repeat', fadeDuration: 0.2 });
+playAnimation(world, beacon, 'Die',  { loop: 'once' });
+```
+
+### `PlayAnimationOptions`
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `loop` | `AnimationLoopMode` | `'repeat'` | Loop behavior: `'repeat'`, `'once'`, or `'ping-pong'` |
+| `repetitions` | `number` | `Infinity` (`1` for `'once'`) | Number of loop repetitions |
+| `fadeDuration` | `number` | `0` | Seconds to cross-fade from the current clip |
+| `timeScale` | `number` | `1` | Playback speed multiplier |
+| `restart` | `boolean` | `false` | Restart the clip from the beginning if already active |
+
+### `stopAnimation()`
+
+Stop the current clip on a spawned model entity, with an optional fade-out:
+
+```typescript
+import { stopAnimation } from '@arcane-engine/assets';
+
+stopAnimation(world, beacon, { fadeDuration: 0.3 });
+```
+
+---
+
+## `preloadSceneAssets()`
+
+`preloadSceneAssets` loads a typed manifest of textures and models through one shared cache, runs all loads in parallel, and returns a `SceneAssetBundle` typed from the manifest.
+
+```typescript
+const assets = await preloadSceneAssets(ctx, manifest, {
+  onProgress(progress) {
+    // progress.loaded — number of completed loads
+    // progress.total  — total loads in the manifest
+    // progress.assetName — name of the asset that just completed
+    // progress.assetKind — 'texture' | 'model'
+    updateLoadingBar(progress.loaded / progress.total);
+  },
+});
+
+// assets.textures.floor — THREE.Texture
+// assets.models.crystal  — ModelAsset
+// assets.cache           — AssetCache (pass to disposeAssetCache on teardown)
+```
+
+You can pass your own cache if you need to share it with other loaders:
+
+```typescript
+const cache = createTextureCache();
+const assets = await preloadSceneAssets(ctx, manifest, { cache });
+```
+
+---
+
+## Cache and teardown
+
+One asset cache per scene is the recommended pattern. When the scene ends:
+
+<Steps>
+  <Step title="Remove meshes from the Three.js scene">
+    Remove scene-owned Three.js objects before disposing their asset data.
+  </Step>
+  <Step title="Dispose materials and geometry (when needed)">
+    Dispose any materials or geometry that you created directly (not via `spawnModel`).
+  </Step>
+  <Step title="Dispose the asset cache">
+    ```typescript
+    import { disposeAssetCache } from '@arcane-engine/assets';
+
+    disposeAssetCache(assets.cache);
+    ```
+
+    This disposes all tracked textures and model resources owned by the cache.
+  </Step>
+</Steps>
+
+<Warning>
+Do not call `disposeAssetCache` before removing meshes that reference those assets from the Three.js scene. Disposing a texture that is still in use by a rendered material will cause rendering artifacts.
+</Warning>
+
+If you create a cache with `createTextureCache()` and load assets manually (rather than via `preloadSceneAssets`), the same rule applies — dispose the cache during teardown after removing all dependent meshes.

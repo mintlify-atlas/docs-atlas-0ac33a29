@@ -1,0 +1,281 @@
+---
+title: '@arcane-engine/server API'
+description: 'Complete API reference for the @arcane-engine/server package — a tiny WebSocket relay for multiplayer demos and teaching examples.'
+keywords: ['server', 'websocket', 'multiplayer', 'relay', 'networking']
+---
+
+The `@arcane-engine/server` package is a minimal WebSocket relay for Arcane Engine multiplayer demos. It relays player join, move, shoot, and leave messages without running any game simulation. Clients stay authoritative for their own movement.
+
+<Warning>
+  This package is intended for prototypes and teaching examples only, not production-grade servers.
+</Warning>
+
+## Running the server
+
+```bash
+pnpm --filter @arcane-engine/server build
+pnpm --filter @arcane-engine/server start
+```
+
+Default address: `ws://localhost:8765`
+
+---
+
+## `startRelayServer`
+
+```typescript
+function startRelayServer(options?: RelayServerOptions): RelayServerHandle
+```
+
+Starts an HTTP server and a WebSocket server on the same port. The HTTP endpoint returns a plain-text response for healthcheck purposes.
+
+<ParamField path="options" type="RelayServerOptions">
+  Optional server configuration.
+
+  <Expandable title="RelayServerOptions">
+    <ResponseField name="port" type="number" default="8765">
+      TCP port to listen on.
+    </ResponseField>
+    <ResponseField name="host" type="string">
+      Optional host to bind. Useful for tests or explicit local-only setups.
+    </ResponseField>
+    <ResponseField name="onPlayerCount" type="(count: number) => void">
+      Called with the current connected player count after each join or leave event.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+**Returns** `RelayServerHandle`
+
+<ResponseField name="httpServer" type="http.Server">
+  The underlying Node.js HTTP server.
+</ResponseField>
+
+<ResponseField name="wss" type="WebSocketServer">
+  The `ws` WebSocket server instance.
+</ResponseField>
+
+<ResponseField name="port" type="number">
+  The actual listening port. Read this after the server starts listening, especially when using `port: 0` for an ephemeral port in tests.
+</ResponseField>
+
+<ResponseField name="close" type="() => Promise<void>">
+  Gracefully closes the WebSocket server and HTTP server. Returns a `Promise` that resolves when both have shut down.
+</ResponseField>
+
+```typescript
+import { startRelayServer } from '@arcane-engine/server';
+
+const relay = startRelayServer({
+  port: 8765,
+  host: '127.0.0.1',
+  onPlayerCount(count) {
+    console.log('players:', count);
+  },
+});
+
+// Later, to shut down:
+await relay.close();
+```
+
+---
+
+## Constraints
+
+- Maximum **4 connected clients** at a time. New connections beyond this limit are rejected with WebSocket close code `1013` (`'Lobby full'`).
+- Player IDs are random UUIDs generated on connection.
+- Clients are responsible for their own movement — the server does not simulate or validate positions.
+
+---
+
+## WebSocket protocol
+
+All messages are JSON. Strings in `{ }` denote the exact key names.
+
+### Server → client messages
+
+**`welcome`** — sent to the new client on connect.
+
+```typescript
+{
+  type: 'welcome';
+  playerId: string;
+  existingPlayers: Array<{
+    playerId: string;
+    position: { x: number; y: number; z: number };
+    yaw: number;
+  }>;
+}
+```
+
+| Field | Description |
+|---|---|
+| `playerId` | The new client's assigned player ID. |
+| `existingPlayers` | Array of currently connected players with their last known positions and yaw angles. |
+
+---
+
+**`join`** — broadcast to all other clients when a new player connects.
+
+```typescript
+{
+  type: 'join';
+  playerId: string;
+  position: { x: number; y: number; z: number };
+  yaw: number;
+}
+```
+
+New players spawn at `{ x: 0, y: 2, z: 0 }` with `yaw: 0`.
+
+---
+
+**`move`** — broadcast to all other clients when a player moves.
+
+```typescript
+{
+  type: 'move';
+  playerId: string;
+  position: { x: number; y: number; z: number };
+  yaw: number;
+}
+```
+
+---
+
+**`shoot`** — broadcast to all other clients when a player fires.
+
+```typescript
+{
+  type: 'shoot';
+  playerId: string;
+  origin: { x: number; y: number; z: number };
+  direction: { x: number; y: number; z: number };
+}
+```
+
+---
+
+**`leave`** — broadcast to all other clients when a player disconnects.
+
+```typescript
+{
+  type: 'leave';
+  playerId: string;
+}
+```
+
+---
+
+**`pong`** — sent only to the client that sent a `ping`.
+
+```typescript
+{
+  type: 'pong';
+  sentAt: number;
+}
+```
+
+`sentAt` echoes the value from the original `ping` so the client can compute round-trip latency.
+
+---
+
+### Client → server messages
+
+**`move`** — sent by a client when its player position or yaw changes.
+
+```typescript
+{
+  type: 'move';
+  position: { x: number; y: number; z: number };
+  yaw: number;
+}
+```
+
+The server records the position and yaw, then relays the message to all other clients with `playerId` added.
+
+---
+
+**`shoot`** — sent by a client when the player fires a shot.
+
+```typescript
+{
+  type: 'shoot';
+  origin: { x: number; y: number; z: number };
+  direction: { x: number; y: number; z: number };
+}
+```
+
+The server relays the message to all other clients with `playerId` added.
+
+---
+
+**`ping`** — sent by a client to measure round-trip latency.
+
+```typescript
+{
+  type: 'ping';
+  sentAt: number;
+}
+```
+
+`sentAt` should be `Date.now()` or `performance.now()` at send time. The server replies immediately with `pong`.
+
+---
+
+## Client-side usage example
+
+```typescript
+const ws = new WebSocket('ws://localhost:8765');
+
+ws.addEventListener('message', (event) => {
+  const msg = JSON.parse(event.data);
+
+  switch (msg.type) {
+    case 'welcome':
+      myPlayerId = msg.playerId;
+      for (const p of msg.existingPlayers) {
+        spawnRemotePlayer(p.playerId, p.position, p.yaw);
+      }
+      break;
+
+    case 'join':
+      spawnRemotePlayer(msg.playerId, msg.position, msg.yaw);
+      break;
+
+    case 'move':
+      updateRemotePlayer(msg.playerId, msg.position, msg.yaw);
+      break;
+
+    case 'shoot':
+      spawnBulletEffect(msg.playerId, msg.origin, msg.direction);
+      break;
+
+    case 'leave':
+      removeRemotePlayer(msg.playerId);
+      break;
+
+    case 'pong':
+      console.log('RTT:', Date.now() - msg.sentAt, 'ms');
+      break;
+  }
+});
+
+// Send position updates
+function sendMove(position: { x: number; y: number; z: number }, yaw: number) {
+  ws.send(JSON.stringify({ type: 'move', position, yaw }));
+}
+
+// Send shoot event
+function sendShoot(
+  origin: { x: number; y: number; z: number },
+  direction: { x: number; y: number; z: number },
+) {
+  ws.send(JSON.stringify({ type: 'shoot', origin, direction }));
+}
+
+// Ping
+function sendPing() {
+  ws.send(JSON.stringify({ type: 'ping', sentAt: Date.now() }));
+}
+```
